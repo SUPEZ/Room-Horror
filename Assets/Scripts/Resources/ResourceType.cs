@@ -10,6 +10,8 @@ namespace GameResources
         Metal = 3,
         Food = 4,
         /// <summary>Circuit boards.</summary>
-        Circuits = 5
+        Circuits = 5,
+        /// <summary>One for every dead enemy, there is nothing to buy for them yet.</summary>
+        Souls = 6
     }
 }

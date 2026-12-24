@@ -3,6 +3,7 @@ using UnityEngine;
 
 /// <summary>
 /// Shows a fight on the 2D sprite until there are animations for it: the unit hops and slams when it strikes, turns red when it is hit.
+/// A hidden scout is see-through.
 /// </summary>
 [RequireComponent(typeof(Character))]
 [AddComponentMenu("Room Horror/Characters/Combat Feedback")]
@@ -10,12 +11,15 @@ public class CombatFeedback : MonoBehaviour
 {
     private const float Duration = 0.25f;
     private const float HopHeight = 0.35f;
+    // Share of the pixels the sprite shader draws. Between 8/17 and 9/17 its pattern is an even checkerboard.
+    private const float HiddenAlpha = 0.48f;
     private static readonly Color HitColor = new Color(1f, 0.15f, 0.1f);
 
     [SerializeField] private SpriteRenderer _sprite;
 
     private Health _health;
     private CharacterHandleWeapon _weapon;
+    private SquadOrderRunner _runner;
     private Color _color;
     private Vector3 _rest;
     private float _hitTime = float.NegativeInfinity;
@@ -38,6 +42,7 @@ public class CombatFeedback : MonoBehaviour
     private void LateUpdate()
     {
         if (_weapon == null) _weapon = GetComponent<CharacterHandleWeapon>(); // tribesmen get it after they are spawned
+        if (_runner == null) _runner = GetComponent<SquadOrderRunner>();
         Weapon weapon = _weapon != null ? _weapon.CurrentWeapon : null;
         bool striking = weapon != null && weapon.WeaponState != null
             && (weapon.WeaponState.CurrentState == Weapon.WeaponStates.WeaponUse || weapon.WeaponState.CurrentState == Weapon.WeaponStates.WeaponDelayBetweenUses);
@@ -46,6 +51,8 @@ public class CombatFeedback : MonoBehaviour
 
         float hop = Mathf.Sin(Mathf.Clamp01((Time.time - _strikeTime) / Duration) * Mathf.PI) * HopHeight;
         _sprite.transform.localPosition = _rest + Vector3.up * hop;
-        _sprite.color = Color.Lerp(HitColor, _color, (Time.time - _hitTime) / Duration);
+        Color color = Color.Lerp(HitColor, _color, (Time.time - _hitTime) / Duration);
+        if (_runner != null && _runner.IsHidden) color.a = HiddenAlpha;
+        _sprite.color = color;
     }
 }

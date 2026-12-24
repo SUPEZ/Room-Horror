@@ -2,7 +2,7 @@ using System;
 using GameResources;
 using UnityEngine;
 
-/// <summary>Upgrades of the tribe. Slots keep the names, so new ones can be added anywhere.</summary>
+/// <summary>Upgrades of the tribe. Slots keep the names, but the file of the tree keeps the numbers: new ones go to the end.</summary>
 public enum UpgradeType
 {
     // The tribe
@@ -10,7 +10,9 @@ public enum UpgradeType
     // Machines
     Thrift, BetterPress, Conveyor, BetterGrinder, BetterLaminator, Microscope, FourthLevel,
     // The dungeon, from the next round
-    RichVeins, IronVein, ExtraStorage, OldMap, QuietHalls, Captives, RichBoss
+    RichVeins, IronVein, ExtraStorage, OldMap, QuietHalls, Captives, RichBoss,
+    // Automation
+    AutomationPanel, Stealth, AutoGather, AutoFight, AutoBoss
 }
 
 /// <summary>What a tribe is made of. Only the cardboard one can be played now.</summary>
