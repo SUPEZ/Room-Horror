@@ -5,7 +5,7 @@ using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// The tree of upgrades (md/specs/upgrades.md). The window only shows Upgrades and asks it to learn.
+/// The tree of upgrades (docs-roomhorror/specs/upgrades.md). The window only shows Upgrades and asks it to learn.
 /// It looks at Escape before the message box, the menu and the placing of a machine do: they take the key for themselves.
 /// </summary>
 [DefaultExecutionOrder(-1)]

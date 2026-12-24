@@ -14,8 +14,8 @@ using Object = UnityEngine.Object;
 using static PlayCheck;
 
 /// <summary>
-/// Drags, resizes and reads the windows of the desktop in Play Mode (md/specs/desktop-ui.md, UI-1…UI-7 and UI-9…UI-12),
-/// walks over the tree of upgrades (md/specs/upgrades.md, UPG-1…UPG-8, UPG-13 and UPG-15).
+/// Drags, resizes and reads the windows of the desktop in Play Mode (docs-roomhorror/specs/desktop-ui.md, UI-1…UI-7 and UI-9…UI-12),
+/// walks over the tree of upgrades (docs-roomhorror/specs/upgrades.md, UPG-1…UPG-8, UPG-13 and UPG-15).
 /// Run it from the menu or with -batchmode -executeMethod WindowPlayCheck.Run. It uses its own save slot.
 /// </summary>
 [InitializeOnLoad]

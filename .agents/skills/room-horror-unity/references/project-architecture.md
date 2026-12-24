@@ -1,6 +1,6 @@
 # Project architecture
 
-How the systems connect and what must not break. Required behaviour is in `md/specs/*.md` (paths are from the project root), numbers in `md/game-loop-and-difficulty.md`, ownership rules in `md/orchestration.md`.
+How the systems connect and what must not break. Required behaviour is in `specs/*.md`, numbers in `game-loop-and-difficulty.md`, ownership rules in `orchestration.md`: these paths are from `C:/UnityProjs/docs-roomhorror`, the repository of documents.
 
 ## Scene
 
@@ -21,7 +21,7 @@ How the systems connect and what must not break. Required behaviour is in `md/sp
 
 Windows only show and ask. They keep no game state.
 
-## Control modes and camera (`md/specs/camera-and-controls.md`)
+## Control modes and camera (`specs/camera-and-controls.md`)
 
 - `CameraManager` owns `FreeCamera` / `CharacterFollow` (`ToggleMode`, F4) and the view side (`ViewSide`, `TurnView`, Q/E). Camera is orthographic.
 - `FreeCameraStateMachine` (keys 1-4): `None`, `Manipulator` (start), `Builder`, `Bulldozer`. `CameraManager` enables the one matching component on `OnStateChanged`.
@@ -29,7 +29,7 @@ Windows only show and ask. They keep no game state.
 - `PointerRaycast` passes through walls seen from behind; use it for clicks into the world.
 - `SetBounds` (called by `FogOfWar`) limits panning, `Show` glides to a place. While `CameraManager.IsTyping`, keys must be ignored.
 
-## Round loop (`md/specs/rounds-and-generation.md`)
+## Round loop (`specs/rounds-and-generation.md`)
 
 - `RoundManager`: states `Loading`, `AtBase`, `Building`, `Running`, `Returning`, `Lost`; difficulty formulas, enemies, boss reward, saving. Callers: `RoundWindow` (`StartRound`, `ReturnToBase`, `ContinueRound`), `RoundMessages` (`CloseLostRound`), `Desktop` (`SwitchSlot`, `RestartSlot`). Event: `Changed`.
 - `RoundLayout.Generate`: plain C#, no Unity objects. Same seed, base, exit, length and `RoundPerks` give the same plan. Randomness only from the seed.
@@ -39,7 +39,7 @@ Windows only show and ask. They keep no game state.
 - `RoundFind`: blueprint, map, captive; taken by coming close or clicking (`TryTake`). Static event `Taken` feeds `RoundMessages`.
 - `BaseDoor.Open`: crumbles a copy of the sprite texture (the asset stays whole), then removes the blocker.
 
-## Fog (`md/specs/fog-and-exploration.md`)
+## Fog (`specs/fog-and-exploration.md`)
 
 - `FogOfWar` sits on the generator object. `ShowBase` and `CoverRound` are called by `RoundManager`.
 - Opening: each registered tribesman, when it enters a new cell, calls `Look` for `SightOf(role)` steps along linked cells of `RoundLayout`; a map find calls `Look` too. Open cells stay open.
@@ -47,7 +47,7 @@ Windows only show and ask. They keep no game state.
 - Scouting: `TryGetFrontier` / `ForgetGoal`, used by `SquadOrderRunner`.
 - The picture is one cloud triangle with `Assets/Art/Shaders/FogOfWar.shader`; it needs the camera depth texture.
 
-## Tribe and orders (`md/specs/tribe-orders-combat.md`)
+## Tribe and orders (`specs/tribe-orders-combat.md`)
 
 - `ManipulatorMode`: selection (`SelectionChanged`), right click → menu (`UnitMenuRequested`, `BuildingMenuRequested`) or order (attack, gather, return, move). Listeners: `HeroSelectionListView`, `UnitMenu`. `SquadWindow` polls it. Do not keep a second selection list.
 - `SquadOrderRunner`: the only executor of orders, for tribesmen (layer 9) and enemies (layer 13). Suspends `AIBrain` for the length of an order. Movement is TopDown Engine `CharacterPathfinder3D`, not `NavMeshAgent`. Move and return orders ignore enemies (that is retreat).
@@ -56,7 +56,7 @@ Windows only show and ask. They keep no game state.
 - `UnitMenu` only issues orders (`TryAttackNearest`, `TryExplore`, `TryGoToFind`, `TryProspect`), rename, recycle, properties.
 - `CharacterSpawner`: creates units, adds missing components, `ApplyStats` from role and machines.
 
-## Economy and building (`md/specs/economy-and-building.md`)
+## Economy and building (`specs/economy-and-building.md`)
 
 - `CollectedResourcesManager`: amounts, event `ResourceAmountChanged`. `Price` pays all resources or nothing (`TryPay`).
 - `DungeonMaster`: `Feed`, machines (`TryBuildMachine`, `TryUpgradeMachine`, `Learn`), tribesmen (`TryMakeTribesman`, `TryRecycle`). Events `Changed`, static `Clicked` (opens its window). `DungeonMasterWindow` calls it.
@@ -65,21 +65,21 @@ Windows only show and ask. They keep no game state.
 - `BuilderMode`: ghost and grid for a `Plan`; payment happens in `Plan.Build` on the click, so cancelling costs nothing. Event `Finished`.
 - The order of `MachineType` is the order in the save file: append only.
 
-## Upgrades (`md/specs/upgrades.md`)
+## Upgrades (`specs/upgrades.md`)
 
 - `Upgrades` (on the dungeon master): scholarship, points, learnt nodes. The system that uses a node asks `Upgrades.Has(type)` or `Upgrades.Of(type)` (its number, 0 when not learnt); event `Changed`. Numbers live in `Assets/ScriptableObjects/CardboardUpgrades.asset`, not in code.
 - Nodes of the dungeon branch act through `RoundPerks`: fixed when a round starts and stored with it, so a node learnt later or a loaded slot does not change a running round. During a round ask its perks, not `Upgrades`.
 - `RoundManager` and `RoundFind` report rooms, finds and the boss with `StudyRooms`, `StudyFind`, `StudyBoss`.
 - `UpgradesWindow` only shows the tree and calls `TryLearn`.
 
-## Save slots (`md/specs/saves.md`)
+## Save slots (`specs/saves.md`)
 
 - `SaveSlot`: three slots, one JSON file each in `Application.persistentDataPath`. Fields are only added; an empty value means the old behaviour. `SaveSlot.StoredRound` keeps only what the tribe has changed, the rest repeats from the seed.
 - Written by `RoundManager.SaveProgress`: every 20 s of a round, on quit, death, kill, find, purchase, move, rename, round start and close, slot switch. Feeding alone does not call it. Callers write their own fields first (`Machines`, `Decor`, `Blueprints`).
 - Restore order: **base** (resources, `RestoreMachines`, `Decor.Restore`) → **round** (`RebuildRound`, then `BeginRound` with the stored data) → **tribe** (`RestoreTribe`). Nothing is saved before the tribe is back, so a half-loaded scene cannot overwrite the slot.
 - A round whose plan print differs or that fails to build is dropped with a warning; the tribe stays at the base.
 
-## Interface (`md/specs/desktop-ui.md`)
+## Interface (`specs/desktop-ui.md`)
 
 - `Desktop`: opens, focuses, closes windows, taskbar, start menu, interface scale (`ScaleFor`).
 - `DesktopItem`: draggable thing inside its parent rect, base of `DesktopWindow` and `DesktopIcon`. `ScreenPlace` = gaps to the nearest corner, always clamped on screen. Places are stored in `GameSettings` by object name.
@@ -88,7 +88,7 @@ Windows only show and ask. They keep no game state.
 - `Loc.T` / `Loc.F`: the Russian text is the key, English in `Loc.English.cs`; event `Loc.Changed`. No player text inside `$"…"`.
 - `RealtimeMinimapController` draws the map; layer 10 (`MinimapHidden`) is left out of it.
 
-## Light and sprites (`md/specs/art-and-light.md`)
+## Light and sprites (`specs/art-and-light.md`)
 
 - `WorldLook`: ambient colours, post processing, brightness, and a directional light under `CameraManager.viewLight` that shines only on rendering layer `WorldLook.SpriteLayer`, named `Sprites` (`SpriteLightLayer` restores the name).
 - `RotateTowardsCamera` turns sprites to the camera and puts them on that layer. A sprite without it gets no sprite light.

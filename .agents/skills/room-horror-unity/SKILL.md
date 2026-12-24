@@ -7,10 +7,10 @@ description: Project-specific Unity workflow for Room Horror. Use when inspectin
 
 ## Start every task
 
-1. Read `CLAUDE.md` and the spec of your system in `md/specs` (index: `md/specs/README.md`). Change the spec before the behaviour.
+1. Read `CLAUDE.md` and the spec of your system in `C:/UnityProjs/docs-roomhorror/specs` (index: `README.md` there). Change the spec before the behaviour.
 2. Read [references/project-architecture.md](references/project-architecture.md) for owners, callers and contracts.
-3. Check `git status`; the user has much uncommitted work. No `stash`, `checkout`, `reset`, `restore`.
-4. Other files in `md` may be outdated (`md/architecture.md` in particular): trust code and specs.
+3. Check `git status`; the user may have uncommitted work. No `stash`, `checkout`, `reset`, `restore`.
+4. All documents live in the repository `C:/UnityProjs/docs-roomhorror`, its `README.md` is the map. Write no documents into the game repository.
 
 ## Contracts
 

@@ -5,7 +5,7 @@ using GameModes;
 using UnityEngine;
 
 /// <summary>
-/// What the tribe has learnt (md/specs/upgrades.md). Scientists turn discoveries into scholarship, its levels give points,
+/// What the tribe has learnt (docs-roomhorror/specs/upgrades.md). Scientists turn discoveries into scholarship, its levels give points,
 /// points and resources buy the nodes of the tree. Every system asks here for the upgrades it depends on.
 /// </summary>
 [RequireComponent(typeof(DungeonMaster))]
