@@ -26,6 +26,7 @@ public sealed class AutomationWindow : MonoBehaviour
     private static readonly string[] States = { "ждут: {0}", "идут: {0}", "собирают: {0}", "дерутся: {0}", "возвращаются: {0}", "разведывают: {0}", "под управлением: {0}" };
 
     [SerializeField, Tooltip("In the order of Automation.Switches")] private Row[] _rows;
+    [SerializeField, Tooltip("Not an automation of its own: what the workers do when they see an enemy")] private Row _retreat;
 
     private float _nextRefresh;
 
@@ -36,6 +37,7 @@ public sealed class AutomationWindow : MonoBehaviour
             UpgradeType type = Automation.Switches[i];
             _rows[i].Toggle.onValueChanged.AddListener(isOn => Automation.Set(type, isOn));
         }
+        _retreat.Toggle.onValueChanged.AddListener(isOn => Automation.WorkersRetreat = isOn);
     }
 
     private void OnEnable() => _nextRefresh = 0f;
@@ -45,16 +47,18 @@ public sealed class AutomationWindow : MonoBehaviour
         // The tribe appears together with the generated base.
         if (Time.unscaledTime < _nextRefresh || Upgrades.Current == null) return;
         _nextRefresh = Time.unscaledTime + 0.25f;
-        for (int i = 0; i < _rows.Length; i++) Show(_rows[i], Automation.Switches[i]);
+        for (int i = 0; i < _rows.Length; i++) Show(_rows[i], Automation.Switches[i], Automation.IsOn(Automation.Switches[i]), StatusOf);
+        Show(_retreat, UpgradeType.AutoGather, Automation.WorkersRetreat, _ => Loc.T(Automation.WorkersRetreat ? "увидев врага, идут на базу"
+            : Automation.IsOn(UpgradeType.AutoFight) ? "дерутся, воины идут на подмогу" : "дерутся одни: «Воины бьют сами» снята"));
     }
 
-    private static void Show(Row row, UpgradeType type)
+    private static void Show(Row row, UpgradeType type, bool isOn, Func<UpgradeType, string> status)
     {
-        bool learnt = Upgrades.Has(type);
-        row.Toggle.interactable = learnt;
-        row.Toggle.SetIsOnWithoutNotify(Automation.IsOn(type));
-        row.Name.color = row.Status.color = learnt ? Color.black : Disabled;
-        row.Status.text = learnt ? StatusOf(type) : Loc.T("изучите в дереве улучшений");
+        bool learnt = Upgrades.Has(type), works = learnt && (type != UpgradeType.AutoBoss || Automation.IsOn(UpgradeType.AutoFight));
+        row.Toggle.interactable = works;
+        row.Toggle.SetIsOnWithoutNotify(isOn);
+        row.Name.color = row.Status.color = works ? Color.black : Disabled;
+        row.Status.text = works ? status(type) : Loc.T(learnt ? "сначала включите «Воины бьют сами»" : "изучите в дереве улучшений");
     }
 
     private static string StatusOf(UpgradeType type)
