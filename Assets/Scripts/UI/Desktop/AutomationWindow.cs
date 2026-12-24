@@ -47,18 +47,24 @@ public sealed class AutomationWindow : MonoBehaviour
         // The tribe appears together with the generated base.
         if (Time.unscaledTime < _nextRefresh || Upgrades.Current == null) return;
         _nextRefresh = Time.unscaledTime + 0.25f;
-        for (int i = 0; i < _rows.Length; i++) Show(_rows[i], Automation.Switches[i], Automation.IsOn(Automation.Switches[i]), StatusOf);
-        Show(_retreat, UpgradeType.AutoGather, Automation.WorkersRetreat, _ => Loc.T(Automation.WorkersRetreat ? "увидев врага, идут на базу"
+        for (int i = 0; i < _rows.Length; i++)
+        {
+            UpgradeType type = Automation.Switches[i];
+            Show(_rows[i], type, Automation.IsOn(type), type == UpgradeType.AutoBoss && !Automation.IsOn(UpgradeType.AutoFight) ? "сначала включите «Воины бьют сами»" : null, StatusOf);
+        }
+        Show(_retreat, UpgradeType.AutoGather, Automation.WorkersRetreat, Automation.IsOn(UpgradeType.AutoGather) ? null : "сначала включите «Рабочие собирают сами»", _ => Loc.T(Automation.WorkersRetreat ? "увидев врага, идут на базу"
             : Automation.IsOn(UpgradeType.AutoFight) ? "дерутся, воины идут на подмогу" : "дерутся одни: «Воины бьют сами» снята"));
     }
 
-    private static void Show(Row row, UpgradeType type, bool isOn, Func<UpgradeType, string> status)
+    /// <param name="missing">Why the switch does nothing although its node is learnt, null when it works.</param>
+    private static void Show(Row row, UpgradeType type, bool isOn, string missing, Func<UpgradeType, string> status)
     {
-        bool learnt = Upgrades.Has(type), works = learnt && (type != UpgradeType.AutoBoss || Automation.IsOn(UpgradeType.AutoFight));
+        if (!Upgrades.Has(type)) missing = "изучите в дереве улучшений";
+        bool works = missing == null;
         row.Toggle.interactable = works;
         row.Toggle.SetIsOnWithoutNotify(isOn);
         row.Name.color = row.Status.color = works ? Color.black : Disabled;
-        row.Status.text = works ? status(type) : Loc.T(learnt ? "сначала включите «Воины бьют сами»" : "изучите в дереве улучшений");
+        row.Status.text = works ? status(type) : Loc.T(missing);
     }
 
     private static string StatusOf(UpgradeType type)

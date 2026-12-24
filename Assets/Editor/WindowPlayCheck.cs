@@ -845,6 +845,11 @@ public static class WindowPlayCheck
         Require(!Switch(UpgradeType.AutoBoss).interactable && Status(UpgradeType.AutoBoss).text == Loc.T("сначала включите «Воины бьют сами»"), $"the boss without the fighters: {Status(UpgradeType.AutoBoss).text}");
         Require(retreat.interactable && !retreat.isOn && retreatStatus.text == Loc.T("дерутся одни: «Воины бьют сами» снята"), $"the workers without the fighters: {retreatStatus.text}");
         Automation.Set(UpgradeType.AutoFight, true);
+        Automation.Set(UpgradeType.AutoGather, false);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(!retreat.interactable && retreatStatus.text == Loc.T("сначала включите «Рабочие собирают сами»"), $"the leaving workers without the gathering: {retreatStatus.text}");
+        Automation.Set(UpgradeType.AutoGather, true);
+        yield return new WaitForSecondsRealtime(0.4f);
         foreach (bool isOn in new[] { true, false })
         {
             Click(retreat.targetGraphic);
@@ -866,7 +871,7 @@ public static class WindowPlayCheck
             view.enabled = false;
             foreach (UpgradeType type in Automation.Switches)
                 Status(type).text = string.Join(", ", Loc.F("разведывают: {0}", 12), Loc.F("возвращаются: {0}", 12), Loc.F("под управлением: {0}", 1), Loc.F("ждут: {0}", 12));
-            retreatStatus.text = Loc.T("дерутся одни: «Воины бьют сами» снята");
+            retreatStatus.text = new[] { Loc.T("дерутся одни: «Воины бьют сами» снята"), Loc.T("сначала включите «Рабочие собирают сами»") }.OrderBy(text => retreatStatus.GetPreferredValues(text).x).Last();
             Render();
             foreach (TMP_Text text in window.GetComponentsInChildren<TMP_Text>())
             {

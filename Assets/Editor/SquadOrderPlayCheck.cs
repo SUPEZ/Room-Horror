@@ -69,7 +69,7 @@ public static class SquadOrderPlayCheck
         yield return Refused(workers[0], "Найти и добывать ресурс", "Ресурсов не видно, искать негде");
 
         Require(RoundManager.Instance.StartRound(20, CorridorSide.East), "The round was not started");
-        yield return Until(() => RoundManager.Instance.State == RoundManager.RoundState.Running, 60f, () => "the round was not built");
+        yield return Built(RoundManager.RoundState.Running, "the round was not built");
         yield return Wait(1f);
         // Only the orders of the tribe are checked, enemies stand still.
         foreach (var enemy in Object.FindObjectsByType<SquadOrderRunner>(FindObjectsInactive.Include, FindObjectsSortMode.None))
@@ -198,7 +198,8 @@ public static class SquadOrderPlayCheck
         // A move order of the whole tribe.
         Selection.SelectTribe();
         var start = workers[0].transform.position;
-        Selection.OrderMoveTo(Generator.CellToWorld(Generator.Layout.Path[2]));
+        // Its work may have ended at the very place it is sent to.
+        Selection.OrderMoveTo(Generator.Layout.Path.Skip(2).Select(cell => Generator.CellToWorld(cell)).First(place => Vector3.Distance(place, start) > 2.5f));
         Require(Selection.LastAcceptedOrderCount == Tribe.Count, $"{Selection.LastAcceptedOrderCount} of {Tribe.Count} accept to walk");
         yield return Until(() => Vector3.Distance(workers[0].transform.position, start) > 1f, 10f, () => "the order is accepted but nobody walks: " + Describe(workers[0]));
     }

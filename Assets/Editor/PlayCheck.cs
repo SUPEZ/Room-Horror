@@ -12,6 +12,8 @@ using Object = UnityEngine.Object;
 /// </summary>
 public static class PlayCheck
 {
+    private const float BuildLimit = 60f;
+
     private static string s_name;
     private static int s_slot;
     private static int s_errors;
@@ -68,8 +70,21 @@ public static class PlayCheck
     /// <summary>The first step of every check: the base is ready, the player's settings are out of the way.</summary>
     public static IEnumerator AtBase()
     {
-        yield return Until(() => RoundManager.Instance.State == RoundManager.RoundState.AtBase, 30f, "the base is not ready");
+        yield return Built(RoundManager.RoundState.AtBase, "the base is not ready");
         GameSettings.UseTemporary();
+    }
+
+    /// <summary>The base and the round are built step by step, one a frame. On a busy computer the seconds of a fast game are over before the steps are.</summary>
+    public static IEnumerator Built(RoundManager.RoundState expected, string problem)
+    {
+        int first = Time.frameCount;
+        float end = Time.realtimeSinceStartup + BuildLimit;
+        while (RoundManager.Instance.State != expected)
+        {
+            Require(Time.realtimeSinceStartup < end, $"After {BuildLimit} real seconds and {Time.frameCount - first} frames {problem}, "
+                + $"the round is {RoundManager.Instance.State}, the generator is {Object.FindFirstObjectByType<StagedDungeonGenerationManager>().State}");
+            yield return null;
+        }
     }
 
     public static IEnumerator Wait(float gameSeconds)
@@ -136,6 +151,7 @@ public static class PlayCheck
 
     private static void Finish(int result)
     {
+        Time.captureDeltaTime = 0f; // a check may have failed on slow frames
         Object.DestroyImmediate(RoundManager.Instance); // it saves the slot on exit
         SaveSlot.Delete(s_slot);
         if (Application.isBatchMode) EditorApplication.Exit(result);

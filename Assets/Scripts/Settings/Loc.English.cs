@@ -345,6 +345,7 @@ public static partial class Loc
         ["увидев врага, идут на базу"] = "go to the base when they see an enemy",
         ["дерутся, воины идут на подмогу"] = "fight, warriors come to help",
         ["дерутся одни: «Воины бьют сами» снята"] = "fight alone: «Warriors fight by themselves» off",
+        ["сначала включите «Рабочие собирают сами»"] = "turn on «Workers gather by themselves» first",
         ["Воины бьют сами"] = "Warriors fight by themselves",
         ["сначала включите «Воины бьют сами»"] = "turn on «Warriors fight by themselves» first",
         ["Бить босса"] = "Attack the boss",

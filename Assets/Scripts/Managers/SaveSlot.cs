@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using GameResources;
 using UnityEngine;
@@ -57,6 +58,9 @@ public sealed class SaveSlot
 
     public const int Count = 3;
     private const string LastSlotKey = "RoomHorror.LastSlot";
+    // Windows itself can hold a file that has just been written: about one replacement in a few thousand is refused, even without the game.
+    private const int WriteAttempts = 4;
+    private const int WriteRetryDelay = 50; // milliseconds
 
     public int BaseSeed;
     public int RoundsWon;
@@ -168,17 +172,24 @@ public sealed class SaveSlot
     private static string Write(string path, string json, int number)
     {
         string temporary = path + ".tmp";
-        try
+        for (int attempt = 1;; attempt++)
         {
-            // A crash in the middle of writing must not damage the previous save.
-            File.WriteAllText(temporary, json);
-            if (File.Exists(path)) File.Replace(temporary, path, null);
-            else File.Move(temporary, path);
-            return null;
-        }
-        catch (Exception exception) // anything left in the task would be lost or break the next Flush
-        {
-            return $"[SaveSlot] Slot {number} was not saved to {path}: {exception.Message}";
+            try
+            {
+                // A crash in the middle of writing must not damage the previous save.
+                File.WriteAllText(temporary, json);
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+                return null;
+            }
+            catch (Exception) when (attempt < WriteAttempts)
+            {
+                Thread.Sleep(WriteRetryDelay);
+            }
+            catch (Exception exception) // anything left in the task would be lost or break the next Flush
+            {
+                return $"[SaveSlot] Slot {number} was not saved to {path}: {exception.Message}";
+            }
         }
     }
 

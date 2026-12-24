@@ -84,7 +84,7 @@ public static class RoundPlayCheck
         yield return null;
         yield return null;
         Require(RoundManager.Instance != old && RoundManager.Instance.enabled, "The new scene has no working round manager");
-        yield return Until(() => RoundManager.Instance.State == RoundManager.RoundState.AtBase, 30f, "the new game has not started");
+        yield return Built(RoundManager.RoundState.AtBase, "the new game has not started");
         yield return Wait(1f);
         Require(Tribe.Count == 1 && Cardboard == 0 && BaseBuilding.All.Count == 0, "A new game must start from the beginning");
         Require(Decals() != decals, "A new game must get its own base");
@@ -140,7 +140,7 @@ public static class RoundPlayCheck
     private static IEnumerator BuildRound(int distance, CorridorSide side)
     {
         var rounds = RoundManager.Instance;
-        yield return Until(() => rounds.State == RoundManager.RoundState.AtBase, 10f, "the last round was not closed");
+        yield return Built(RoundManager.RoundState.AtBase, "the last round was not closed");
 
         // The player's way: the slider, the exit and the button of the round window.
         var window = Object.FindFirstObjectByType<RoundWindow>();
@@ -148,7 +148,7 @@ public static class RoundPlayCheck
         window.GetComponentsInChildren<Toggle>()[(int)side].isOn = true;
         window.GetComponentsInChildren<Button>().First(button => button.name == "Start").onClick.Invoke();
         Require(rounds.State == RoundManager.RoundState.Building && rounds.Distance == distance && Generator.SelectedCorridorSide == side, $"Round {distance} {side} was not started");
-        yield return Until(() => rounds.State == RoundManager.RoundState.Running, 60f, $"round {distance} {side} was not built");
+        yield return Built(RoundManager.RoundState.Running, $"round {distance} {side} was not built");
         yield return Wait(1f);
 
         // Every room must be reachable, doorways included.
@@ -232,6 +232,23 @@ public static class RoundPlayCheck
         var node = Object.FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).OrderBy(n => Vector3.Distance(n.transform.position, room)).First();
         var workers = Tribe.Where(unit => unit.Role == CharacterRoleType.Worker).ToList();
         Require(!Tribe.First(unit => unit.Role == CharacterRoleType.Warrior).GetComponent<SquadOrderRunner>().TryGather(node), "A warrior must not gather");
+
+        // Five frames a second: a worker runs past the points of its path and must not circle around them. In the open nothing stops it behind the resource.
+        ResourceNode open = PutWood(Generator.CellToWorld(new Vector2Int(-2, 2)));
+        SquadOrderRunner slow = RunnerOf(workers[0]);
+        yield return Wait(0.5f);
+        Time.captureDeltaTime = 0.2f / Time.timeScale;
+        for (int i = 0; i < 6; i++)
+        {
+            slow.CancelOrder();
+            Put(slow, Generator.CellToWorld(new Vector2Int(-2, -1)) + Vector3.forward * i * 0.1f);
+            Require(slow.TryGather(open), "A worker has refused to gather");
+            yield return Until(() => workers[0].Gatherer.IsGathering, 10f, () => "on slow frames a worker does not reach the resource: " + Describe(workers));
+        }
+        Time.captureDeltaTime = 0f;
+        Object.Destroy(open.gameObject);
+        yield return null;
+
         foreach (var worker in workers) Require(worker.GetComponent<SquadOrderRunner>().TryGather(node), "A worker has refused to gather");
 
         yield return Until(() => workers.All(worker => worker.Gatherer.Cargo > 0), 60f, () => "nobody gathers: " + Describe(workers));
@@ -511,6 +528,14 @@ public static class RoundPlayCheck
         Require(InStock(Stored(), DungeonMaster.Currency) != amount, "The locked file was written");
         yield return InFile(slot => InStock(slot, DungeonMaster.Currency) == amount, "A failed write was not repeated");
         Require(SaveSlot.Flush(), "The slot still counts as not written");
+
+        // Held for a moment only, as Windows does with a file that has just been written: the write waits for it, nothing is reported.
+        using (File.Open(SlotFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            rounds.SaveProgress();
+            System.Threading.Thread.Sleep(80);
+        }
+        Require(SaveSlot.Flush(), "A file held for a moment was not written");
     }
 
     /// <summary>A file of the first version: no blueprints, cells, names, counters or rounds.</summary>
@@ -1007,7 +1032,7 @@ public static class RoundPlayCheck
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         yield return null;
         yield return null;
-        yield return Until(() => RoundManager.Instance.State == expected, 60f, $"the game is not {expected} after loading");
+        yield return Built(expected, $"the game is not {expected} after loading");
         if (expected == RoundManager.RoundState.AtBase) yield return Wait(1f);
     }
 
@@ -1059,6 +1084,7 @@ public static class RoundPlayCheck
         SaveSlot.Open(CheckSlot, false);
         yield return ReloadScene(state);
         Require(SwitchedOn == on && Souls == souls && Automation.WorkersRetreat == retreat, $"There were '{on}' and {souls} souls, after loading '{SwitchedOn}' and {Souls}");
+        Require(SlotSummary.Text(SaveSlot.Current, null).Contains($"{Loc.T("Души")} {souls}"), "The summary of the slot does not tell about the souls: " + SlotSummary.Text(SaveSlot.Current, null));
     }
 
     /// <summary>A death gives one soul, in one save with the count of the dead.</summary>
@@ -1362,7 +1388,11 @@ public static class RoundPlayCheck
         for (int i = 0; i < workers.Length; i++) Put(workers[i], OnPath(3) + Vector3.forward * (i - 0.5f));
         Post(attacker, OnPath(4), true);
         yield return Until(() => workers.Any(worker => rival.Target == worker.GetComponent<Health>()) && workers.Any(worker => worker.Target == attacker), 2f, () => $"nobody fights with the worker, the enemy: {rival.Current}, " + Describe(Tribe));
-        yield return Until(() => fighters.All(unit => unit.IsAutomatic && unit.Target == attacker), Thinks, () => "the fighters do not come to help the worker: " + Describe(Tribe));
+        yield return Until(() =>
+        {
+            attacker.ResetHealthToMaxHealth(); // the workers must not kill it before the fighters think
+            return fighters.All(unit => unit.IsAutomatic && unit.Target == attacker);
+        }, Thinks, () => "the fighters do not come to help the worker: " + Describe(Tribe));
 
         // The player lets the workers leave in the middle of the fight.
         Automation.Set(UpgradeType.AutoFight, false);
@@ -1393,8 +1423,17 @@ public static class RoundPlayCheck
         }, 3f, () => "one worker must leave, the one with the order of the player must fight: " + Describe(Tribe));
         Require(workers[1].TryReturn(), "A worker has refused to go home");
         yield return ComeHome("Workers who have left", workers);
-        Automation.Set(UpgradeType.AutoGather, false);
+
+        // 9 m from the enemy: it is not in sight from the resource itself, it is from the place of a worker beside it.
+        node = PutWood(OnPath(1));
+        yield return StayIdle("A worker at this resource sees the enemy", workers);
         attacker.gameObject.SetActive(false);
+        // Only one: in a corridor the resource itself closes the way to its second place.
+        yield return Until(() => workers.Any(worker => worker.GetComponent<CharacterGatherer>().HasTaskFor(node)), Thinks, () => "nobody goes to a resource without enemies: " + Describe(Tribe));
+        Object.Destroy(node.gameObject);
+        Automation.Set(UpgradeType.AutoGather, false);
+        foreach (SquadOrderRunner worker in workers) Require(worker.TryReturn(), "A worker has refused to go home");
+        yield return ComeHome("Workers called back", workers);
         Heal();
         Debug.Log("[RoundPlayCheck] fighters help the workers, or the workers leave");
     }
@@ -1419,9 +1458,10 @@ public static class RoundPlayCheck
         Automation.Set(UpgradeType.AutoBoss, true);
         yield return Until(() => fighters.All(unit => unit.Target == boss || unit.Target == enemies[0]), Thinks, () => "nobody goes to the boss and its neighbour: " + Describe(Tribe));
 
-        // The switch goes off in the middle of the fight. One was sent by the automation or has started the fight itself, the other has the order of the player.
+        // The switch goes off in the middle of the fight, the last time while the automation of the fighters is off too. One was sent by the automation or has started the fight itself,
+        // the other has the order of the player.
         enemies[0].gameObject.SetActive(false);
-        foreach (bool itself in new[] { false, true })
+        foreach (var (itself, isLate) in new[] { (false, false), (true, false), (true, true) })
         {
             Automation.Set(UpgradeType.AutoBoss, true);
             for (int i = 0; i < fighters.Length; i++) Put(fighters[i], lair + new Vector3(i * 3f - 1.5f, 0f, -1f));
@@ -1435,7 +1475,18 @@ public static class RoundPlayCheck
                     return fighters[0].Target == boss && !fighters[0].IsSentTo(boss);
                 }, Thinks, () => "a free fighter does not start the fight with the allowed boss: " + Describe(Tribe));
             else Require(fighters[0].IsAutomatic && fighters[0].IsSentTo(boss), "The automation has not sent the fighter to the boss: " + Describe(Tribe));
+            if (isLate) Automation.Set(UpgradeType.AutoFight, false);
             Automation.Set(UpgradeType.AutoBoss, false);
+            if (isLate)
+            {
+                Require(fighters[0].Target == boss, "Without the automation a fighter ends its fight itself: " + Describe(Tribe));
+                Automation.Set(UpgradeType.AutoFight, true);
+                yield return Until(() =>
+                {
+                    boss.ResetHealthToMaxHealth();
+                    return fighters[0].Current == SquadOrderRunner.Order.Return;
+                }, Thinks, () => "a fight at the boss that no switch has ended goes on: " + Describe(Tribe));
+            }
             for (float end = Time.time + 2f; Time.time < end;)
             {
                 boss.ResetHealthToMaxHealth();
@@ -1539,7 +1590,7 @@ public static class RoundPlayCheck
         yield return StayIdle("The round is lost", worker);
 
         rounds.CloseLostRound();
-        yield return Until(() => rounds.State == RoundManager.RoundState.AtBase, 20f, "the lost round was not closed");
+        yield return Built(RoundManager.RoundState.AtBase, "the lost round was not closed");
         ResourceNode node = PutWood(Generator.CellToWorld(new Vector2Int(2, 2)));
         yield return null;
         RequireWork();
@@ -1579,7 +1630,7 @@ public static class RoundPlayCheck
         Require(SaveSlot.Current.UnitsLost == lost && SaveSlot.Current.Round.Distance == 0, $"{SaveSlot.Current.UnitsLost} losses instead of {lost}, or the lost round is still in the slot");
         yield return Until(() => rounds.State == RoundManager.RoundState.Lost, 20f, "the round goes on without the tribe");
         rounds.CloseLostRound();
-        yield return Until(() => rounds.State == RoundManager.RoundState.AtBase, 20f, "the lost round was not closed");
+        yield return Built(RoundManager.RoundState.AtBase, "the lost round was not closed");
         CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, Cardboard);
         Require(DungeonMaster.Current.TryMakeTribesman(CharacterRoleType.Worker) && Tribe.Count == 1, "The first tribesman after a defeat must be free");
         Require(DungeonMaster.Current.TribesmanPrice(CharacterRoleType.Worker) > 0, "Only the first tribesman is free");

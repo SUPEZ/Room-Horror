@@ -263,8 +263,14 @@ public class CharacterGatherer : MonoBehaviour
             return;
         }
 
+        if (_activePath == null || _activePath.corners == null || _activePath.corners.Length == 0)
+        {
+            FailCurrentTask("No active path available for gathering.");
+            return;
+        }
+
         // The path ends at the NavMesh point nearest to the slot, a slot beside a wall is out of reach itself.
-        if (GetPlanarDistance(transform.position, _currentPathTarget) <= _slotArrivalThreshold)
+        if (_currentCornerIndex >= _activePath.corners.Length || GetPlanarDistance(transform.position, _currentPathTarget) <= _slotArrivalThreshold)
         {
             StopMovement();
             _currentTask.BeginGathering();
@@ -279,12 +285,6 @@ public class CharacterGatherer : MonoBehaviour
                 FailCurrentTask("Path to gather slot became invalid.");
                 return;
             }
-        }
-
-        if (_activePath == null || _activePath.corners == null || _activePath.corners.Length == 0)
-        {
-            FailCurrentTask("No active path available for gathering.");
-            return;
         }
 
         AdvanceCornerIndexIfNeeded();
@@ -462,10 +462,12 @@ public class CharacterGatherer : MonoBehaviour
             return;
         }
 
-        while (_currentCornerIndex < _activePath.corners.Length)
+        Vector3[] corners = _activePath.corners;
+        while (_currentCornerIndex < corners.Length)
         {
-            Vector3 currentCorner = _activePath.corners[_currentCornerIndex];
-            if (GetPlanarDistance(transform.position, currentCorner) > _cornerReachThreshold)
+            Vector3 currentCorner = corners[_currentCornerIndex];
+            if (GetPlanarDistance(transform.position, currentCorner) > _cornerReachThreshold
+                && (_currentCornerIndex == 0 || !SquadOrderRunner.HasPassed(corners[_currentCornerIndex - 1], currentCorner, transform.position)))
             {
                 break;
             }

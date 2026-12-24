@@ -57,10 +57,9 @@ public static class SlotSummary
             if (decor != "") lines.Add(Loc.F("Декор: {0}", decor));
         }
 
-        string stores = string.Join(", ", Price.Types
-            .Select((type, i) => (i, amount: slot.Resources.Where(stored => stored.Type == type).Sum(stored => stored.Amount)))
-            .Where(store => store.amount > 0)
-            .Select(store => $"{Loc.T(store.i == 0 ? "Картон" : store.i == 1 ? "Железо" : "Электросхемы")} {store.amount}"));
+        string stores = string.Join(", ", new[] { "Картон", "Железо", "Электросхемы", "Души" }
+            .Zip(Price.Types.Append(ResourceType.Souls), (title, type) => (title, amount: slot.Resources.Where(stored => stored.Type == type).Sum(stored => stored.Amount)))
+            .Where(store => store.amount > 0).Select(store => $"{Loc.T(store.title)} {store.amount}"));
         if (stores != "") lines.Add(Loc.F("Запасы: {0}", stores));
 
         // Slots of older versions have wins but no count of started rounds.

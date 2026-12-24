@@ -116,6 +116,15 @@
         },
         {
             "m_Id": "83c113eb8a543898a3376dec6f0bd2b8"
+        },
+        {
+            "m_Id": "999ef838ae2f40079df6174e2d011612"
+        },
+        {
+            "m_Id": "4a0eb93b824047cb91fd6462c6226e44"
+        },
+        {
+            "m_Id": "8b479712b3474507957efc48df17f053"
         }
     ],
     "m_GroupDatas": [],
@@ -334,9 +343,9 @@
         {
             "m_OutputSlot": {
                 "m_Node": {
-                    "m_Id": "a2c7d8430df64556a07496cae94c0c9b"
+                    "m_Id": "ab593965edb444d48bc5b91a191d2b88"
                 },
-                "m_SlotId": 4
+                "m_SlotId": 0
             },
             "m_InputSlot": {
                 "m_Node": {
@@ -348,9 +357,9 @@
         {
             "m_OutputSlot": {
                 "m_Node": {
-                    "m_Id": "7aa0efa93022301f056f65d145af9109"
+                    "m_Id": "a2c7d8430df64556a07496cae94c0c9b"
                 },
-                "m_SlotId": 1
+                "m_SlotId": 4
             },
             "m_InputSlot": {
                 "m_Node": {
@@ -390,9 +399,9 @@
         {
             "m_OutputSlot": {
                 "m_Node": {
-                    "m_Id": "ab593965edb444d48bc5b91a191d2b88"
+                    "m_Id": "7aa0efa93022301f056f65d145af9109"
                 },
-                "m_SlotId": 0
+                "m_SlotId": 1
             },
             "m_InputSlot": {
                 "m_Node": {
@@ -404,9 +413,9 @@
         {
             "m_OutputSlot": {
                 "m_Node": {
-                    "m_Id": "ab593965edb444d48bc5b91a191d2b88"
+                    "m_Id": "7aa0efa93022301f056f65d145af9109"
                 },
-                "m_SlotId": 0
+                "m_SlotId": 1
             },
             "m_InputSlot": {
                 "m_Node": {
@@ -438,7 +447,49 @@
             },
             "m_InputSlot": {
                 "m_Node": {
+                    "m_Id": "4a0eb93b824047cb91fd6462c6226e44"
+                },
+                "m_SlotId": 0
+            }
+        },
+        {
+            "m_OutputSlot": {
+                "m_Node": {
+                    "m_Id": "4a0eb93b824047cb91fd6462c6226e44"
+                },
+                "m_SlotId": 1
+            },
+            "m_InputSlot": {
+                "m_Node": {
                     "m_Id": "73c301e7bf6c4dc1ae7b287e365e5429"
+                },
+                "m_SlotId": 0
+            }
+        },
+        {
+            "m_OutputSlot": {
+                "m_Node": {
+                    "m_Id": "8b479712b3474507957efc48df17f053"
+                },
+                "m_SlotId": 0
+            },
+            "m_InputSlot": {
+                "m_Node": {
+                    "m_Id": "999ef838ae2f40079df6174e2d011612"
+                },
+                "m_SlotId": 0
+            }
+        },
+        {
+            "m_OutputSlot": {
+                "m_Node": {
+                    "m_Id": "999ef838ae2f40079df6174e2d011612"
+                },
+                "m_SlotId": 1
+            },
+            "m_InputSlot": {
+                "m_Node": {
+                    "m_Id": "344fd38263c5497b8781f7a58669db6d"
                 },
                 "m_SlotId": 0
             }
@@ -2535,8 +2586,8 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -999.154296875,
-            "y": 338.8455810546875,
+            "x": -1340.0,
+            "y": 620.0,
             "width": 120.0,
             "height": 149.0
         }
@@ -2612,7 +2663,7 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -1242.0001220703125,
+            "x": -1242.0,
             "y": 32.0,
             "width": 208.0,
             "height": 278.0
@@ -3291,13 +3342,13 @@
     "m_Group": {
         "m_Id": ""
     },
-    "m_Name": "SpriteAlpha (Custom Function)",
+    "m_Name": "SpriteColor (Custom Function)",
     "m_DrawState": {
         "m_Expanded": false,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -1340.0,
-            "y": 620.0,
+            "x": -1000.0,
+            "y": 171.0,
             "width": 127.5,
             "height": 94.00003051757812
         }
@@ -3322,30 +3373,40 @@
         "m_SerializableColors": []
     },
     "m_SourceType": 1,
-    "m_FunctionName": "SpriteAlpha",
+    "m_FunctionName": "SpriteColor",
     "m_FunctionSource": "",
     "m_FunctionSourceUsePragmas": true,
-    "m_FunctionBody": "// The SRP Batcher keeps the colour of a SpriteRenderer out of the vertices.\nOut = VertexAlpha;\n#if !defined(SHADERGRAPH_PREVIEW) && !defined(DOTS_INSTANCING_ON)\nOut *= unity_SpriteColor.a;\n#endif"
+    "m_FunctionBody": "// The SRP Batcher keeps the colour of a SpriteRenderer out of the vertices.\nOut = VertexColor;\n#if !defined(SHADERGRAPH_PREVIEW) && !defined(DOTS_INSTANCING_ON)\nOut *= unity_SpriteColor;\n#endif"
 }
 
 {
     "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
+    "m_Type": "UnityEditor.ShaderGraph.Vector4MaterialSlot",
     "m_ObjectId": "254c63801644ca58c49f23ba4d1ffbc0",
     "m_Id": 0,
-    "m_DisplayName": "VertexAlpha",
+    "m_DisplayName": "VertexColor",
     "m_SlotType": 0,
     "m_Hidden": false,
-    "m_ShaderOutputName": "VertexAlpha",
+    "m_ShaderOutputName": "VertexColor",
     "m_StageCapability": 3,
-    "m_Value": 0.0,
-    "m_DefaultValue": 0.0,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
     "m_Labels": []
 }
 
 {
     "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
+    "m_Type": "UnityEditor.ShaderGraph.Vector4MaterialSlot",
     "m_ObjectId": "48350201c514191c9af4f27470e15f7e",
     "m_Id": 1,
     "m_DisplayName": "Out",
@@ -3353,8 +3414,18 @@
     "m_Hidden": false,
     "m_ShaderOutputName": "Out",
     "m_StageCapability": 3,
-    "m_Value": 0.0,
-    "m_DefaultValue": 0.0,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
     "m_Labels": []
 }
 
@@ -3583,5 +3654,245 @@
         "z": 0.0,
         "w": 0.0
     }
+}
+
+{
+    "m_SGVersion": 1,
+    "m_Type": "UnityEditor.ShaderGraph.CustomFunctionNode",
+    "m_ObjectId": "999ef838ae2f40079df6174e2d011612",
+    "m_Group": {
+        "m_Id": ""
+    },
+    "m_Name": "SpriteFlip (Custom Function)",
+    "m_DrawState": {
+        "m_Expanded": false,
+        "m_Position": {
+            "serializedVersion": "2",
+            "x": -240.0,
+            "y": 0.0,
+            "width": 127.5,
+            "height": 94.00003051757812
+        }
+    },
+    "m_Slots": [
+        {
+            "m_Id": "505493230f684cada3887cf7a281f667"
+        },
+        {
+            "m_Id": "7cb5a772b2ed4f19b723a64d7909211b"
+        }
+    ],
+    "synonyms": [
+        "code",
+        "HLSL"
+    ],
+    "m_Precision": 0,
+    "m_PreviewExpanded": false,
+    "m_DismissedVersion": 0,
+    "m_PreviewMode": 0,
+    "m_CustomColors": {
+        "m_SerializableColors": []
+    },
+    "m_SourceType": 1,
+    "m_FunctionName": "SpriteFlip",
+    "m_FunctionSource": "",
+    "m_FunctionSourceUsePragmas": true,
+    "m_FunctionBody": "// The mirroring of a SpriteRenderer is not in the vertices either. Their tangent does not turn, so the normal of the map has to.\nOut = In;\n#if !defined(SHADERGRAPH_PREVIEW) && !defined(DOTS_INSTANCING_ON)\nOut.xy *= unity_SpriteProps.xy;\n#endif"
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.Vector3MaterialSlot",
+    "m_ObjectId": "505493230f684cada3887cf7a281f667",
+    "m_Id": 0,
+    "m_DisplayName": "In",
+    "m_SlotType": 0,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "In",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_Labels": []
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.Vector3MaterialSlot",
+    "m_ObjectId": "7cb5a772b2ed4f19b723a64d7909211b",
+    "m_Id": 1,
+    "m_DisplayName": "Out",
+    "m_SlotType": 1,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "Out",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_Labels": []
+}
+
+{
+    "m_SGVersion": 1,
+    "m_Type": "UnityEditor.ShaderGraph.CustomFunctionNode",
+    "m_ObjectId": "4a0eb93b824047cb91fd6462c6226e44",
+    "m_Group": {
+        "m_Id": ""
+    },
+    "m_Name": "SpriteFlip (Custom Function)",
+    "m_DrawState": {
+        "m_Expanded": false,
+        "m_Position": {
+            "serializedVersion": "2",
+            "x": -440.0,
+            "y": -337.0,
+            "width": 127.5,
+            "height": 94.00003051757812
+        }
+    },
+    "m_Slots": [
+        {
+            "m_Id": "c5814f54b6b8464d82a0934b9b4b253b"
+        },
+        {
+            "m_Id": "3f95fdbfde2743308af6b3a54e646764"
+        }
+    ],
+    "synonyms": [
+        "code",
+        "HLSL"
+    ],
+    "m_Precision": 0,
+    "m_PreviewExpanded": false,
+    "m_DismissedVersion": 0,
+    "m_PreviewMode": 0,
+    "m_CustomColors": {
+        "m_SerializableColors": []
+    },
+    "m_SourceType": 1,
+    "m_FunctionName": "SpriteFlip",
+    "m_FunctionSource": "",
+    "m_FunctionSourceUsePragmas": true,
+    "m_FunctionBody": "// The mirroring of a SpriteRenderer is not in the vertices either. Their tangent does not turn, so the normal of the map has to.\nOut = In;\n#if !defined(SHADERGRAPH_PREVIEW) && !defined(DOTS_INSTANCING_ON)\nOut.xy *= unity_SpriteProps.xy;\n#endif"
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.Vector3MaterialSlot",
+    "m_ObjectId": "c5814f54b6b8464d82a0934b9b4b253b",
+    "m_Id": 0,
+    "m_DisplayName": "In",
+    "m_SlotType": 0,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "In",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_Labels": []
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.Vector3MaterialSlot",
+    "m_ObjectId": "3f95fdbfde2743308af6b3a54e646764",
+    "m_Id": 1,
+    "m_DisplayName": "Out",
+    "m_SlotType": 1,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "Out",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_Labels": []
+}
+
+{
+    "m_SGVersion": 1,
+    "m_Type": "UnityEditor.ShaderGraph.PositionNode",
+    "m_ObjectId": "8b479712b3474507957efc48df17f053",
+    "m_Group": {
+        "m_Id": ""
+    },
+    "m_Name": "Position",
+    "m_DrawState": {
+        "m_Expanded": true,
+        "m_Position": {
+            "serializedVersion": "2",
+            "x": -480.0,
+            "y": 0.0,
+            "width": 208.0,
+            "height": 135.0
+        }
+    },
+    "m_Slots": [
+        {
+            "m_Id": "85fe08c4ce314c54bb22a30b860b120f"
+        }
+    ],
+    "synonyms": [
+        "location"
+    ],
+    "m_Precision": 1,
+    "m_PreviewExpanded": false,
+    "m_DismissedVersion": 0,
+    "m_PreviewMode": 2,
+    "m_CustomColors": {
+        "m_SerializableColors": []
+    },
+    "m_Space": 0,
+    "m_PositionSource": 0
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.Vector3MaterialSlot",
+    "m_ObjectId": "85fe08c4ce314c54bb22a30b860b120f",
+    "m_Id": 0,
+    "m_DisplayName": "Out",
+    "m_SlotType": 1,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "Out",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+    },
+    "m_Labels": []
 }
 

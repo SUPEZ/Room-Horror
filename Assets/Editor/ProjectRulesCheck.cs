@@ -26,6 +26,7 @@ public static class ProjectRulesCheck
         CheckWindows(problems);
         CheckWorldSprites(problems, warnings);
         CheckClips(problems);
+        CheckSpriteShader(problems);
         CheckGloss(problems);
         CheckUpgrades(problems);
 
@@ -344,12 +345,67 @@ public static class ProjectRulesCheck
         {
             string place = $"clip {clip.name} ({AssetDatabase.GetAssetPath(clip)})";
             foreach (EditorCurveBinding binding in AnimationUtility.GetCurveBindings(clip))
+            {
                 if (binding.propertyName.StartsWith("m_LocalScale") && AnimationUtility.GetEditorCurve(clip, binding).keys.Any(key => key.value < 0f))
                     problems.Add($"{place} mirrors the sprite with a negative scale, use flipX");
+                // Unity shows such a curve in the window but does not play it.
+                if (binding.propertyName.StartsWith("m_Flip") && binding.isDiscreteCurve)
+                    problems.Add($"{place}: {binding.propertyName} is never set, its curve must have flags: 0, add it in the Animation window");
+            }
 
             foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
                 foreach (Sprite sprite in AnimationUtility.GetObjectReferenceCurve(clip, binding).Select(key => key.value).OfType<Sprite>().Where(sprite => sprite).Distinct())
                     RequireNormalMap(sprite, place, problems);
+        }
+    }
+
+    /// <summary>The colour and flipX of a SpriteRenderer are seen. The SRP Batcher gives them to the shader apart from the vertices, a graph has to read them itself.</summary>
+    private static void CheckSpriteShader(List<string> problems)
+    {
+        const string sheet = "Assets/Art/Animations/Crate/SideWalk/MH_Side_move.png";
+        const int size = 160; // 4 pixels for a pixel of the sheet
+        bool async = ShaderUtil.allowAsyncCompilation;
+        ShaderUtil.allowAsyncCompilation = false; // otherwise the first picture is a cyan placeholder
+        var preview = new PreviewRenderUtility();
+        try
+        {
+            var sprite = new GameObject("Sprite").AddComponent<SpriteRenderer>();
+            preview.AddSingleGO(sprite.gameObject);
+            sprite.sprite = AssetDatabase.LoadAllAssetsAtPath(sheet).OfType<Sprite>().First();
+            sprite.sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>("Assets/Art/Materials/CharacterLitMat.mat");
+            preview.camera.clearFlags = CameraClearFlags.SolidColor;
+            preview.camera.backgroundColor = Color.clear;
+            preview.camera.orthographic = true;
+            preview.camera.orthographicSize = 0.2f;
+            preview.camera.transform.position = new Vector3(0f, 0.16f, -5f);
+            preview.lights[1].enabled = false;
+
+            Color32[] Draw(bool flip, Color color, float lightAngle)
+            {
+                sprite.flipX = flip;
+                sprite.color = color;
+                preview.lights[0].intensity = 1f;
+                preview.lights[0].transform.rotation = Quaternion.Euler(30f, lightAngle, 0f);
+                preview.BeginStaticPreview(new Rect(0f, 0f, size, size));
+                preview.Render(true);
+                Texture2D picture = preview.EndStaticPreview();
+                Color32[] pixels = picture.GetPixels32();
+                UnityEngine.Object.DestroyImmediate(picture);
+                return pixels;
+            }
+
+            Color32[] plain = Draw(false, Color.white, -60f), red = Draw(false, Color.red, -60f), flipped = Draw(true, Color.white, 60f);
+            // The mirrored sprite with the mirrored light is the mirrored picture: wrong normals fail here too.
+            float difference = 0f;
+            for (int i = 0; i < plain.Length; i++) difference += Mathf.Abs(flipped[i].g - plain[i / size * size + size - 1 - i % size].g);
+            float green = plain.Sum(pixel => (float)pixel.g), greenOfRed = red.Sum(pixel => (float)pixel.g);
+            if (!(difference < green * 0.02f)) problems.Add($"{LitShader} loses SpriteRenderer.flipX, a mirrored sprite differs from the mirror by {difference / green:P0}: multiply the vertices and the normal by unity_SpriteProps.xy");
+            if (!(greenOfRed < green * 0.7f)) problems.Add($"{LitShader} loses SpriteRenderer.color, a red sprite keeps {greenOfRed / green:P0} of its green: multiply the colour by unity_SpriteColor");
+        }
+        finally
+        {
+            preview.Cleanup();
+            ShaderUtil.allowAsyncCompilation = async;
         }
     }
 

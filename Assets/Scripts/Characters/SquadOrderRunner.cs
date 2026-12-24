@@ -107,21 +107,29 @@ public class SquadOrderRunner : MonoBehaviour
     // ===== Orders =====
 
     /// <summary>A refused order writes to the log, these questions do not.</summary>
-    public bool CanReach(Vector3 point) => Reachable(point, out _, out _);
+    /// <param name="watchers">The way must not pass one of these enemies so near that it can see the unit.</param>
+    public bool CanReach(Vector3 point, List<Health> watchers = null, float sight = 0f) =>
+        Reachable(point, out _, out _) && (watchers == null || !IsWatched(_probe.corners, watchers, sight));
 
-    /// <summary>Does the way to this point pass one of the enemies so near that it can see the unit?</summary>
-    public bool WouldMeet(Vector3 point, List<Health> enemies, float sight)
+    private static bool IsWatched(Vector3[] corners, List<Health> watchers, float sight)
     {
-        if (!Reachable(point, out _, out _)) return false;
-        Vector3[] corners = _probe.corners;
-        foreach (Health enemy in enemies)
+        foreach (Health enemy in watchers)
+        {
+            Vector3 place = enemy.transform.position;
             for (int i = 1; i < corners.Length; i++)
             {
-                Vector3 place = enemy.transform.position, leg = corners[i] - corners[i - 1];
-                Vector3 nearest = corners[i - 1] + leg * Mathf.Clamp01(Vector3.Dot(place - corners[i - 1], leg) / Mathf.Max(leg.sqrMagnitude, 0.0001f));
-                nearest.y = place.y;
-                if ((nearest - place).sqrMagnitude < sight * sight && !Physics.Linecast(nearest, place, 1 << WallLayer)) return true;
+                Vector3 from = corners[i - 1], to = corners[i];
+                from.y = to.y = place.y;
+                Vector3 leg = to - from, nearest = from + leg * Mathf.Clamp01(Vector3.Dot(place - from, leg) / Mathf.Max(leg.sqrMagnitude, 0.0001f));
+                if ((nearest - place).sqrMagnitude >= sight * sight) continue;
+                // Every metre: a wall may hide the nearest point of the leg and not the others.
+                for (float passed = 0f; passed < leg.magnitude + 1f; passed++)
+                {
+                    Vector3 point = Vector3.MoveTowards(from, to, passed);
+                    if ((point - place).sqrMagnitude < sight * sight && !Physics.Linecast(point, place, 1 << WallLayer)) return true;
+                }
             }
+        }
         return false;
     }
 
@@ -444,6 +452,12 @@ public class SquadOrderRunner : MonoBehaviour
     }
 
     /// <summary>On slow frames a fast unit runs past a waypoint and would circle around it.</summary>
+    public static bool HasPassed(Vector3 previous, Vector3 waypoint, Vector3 place)
+    {
+        Vector3 beyond = Vector3.ProjectOnPlane(place - waypoint, Vector3.up);
+        return Vector3.Dot(waypoint - previous, beyond) > 0f && beyond.magnitude <= PassedWaypointRadius;
+    }
+
     private void SkipPassedWaypoint()
     {
         if (!_path || !_path.TargetPositionSet) return;
@@ -452,10 +466,7 @@ public class SquadOrderRunner : MonoBehaviour
         if (_path.NextWaypointIndex <= 0) return;
 
         int next = _path.NextWaypointIndex;
-        Vector3 waypoint = _path.Waypoints[next];
-        Vector3 leg = Vector3.ProjectOnPlane(waypoint - _path.Waypoints[next - 1], Vector3.up);
-        Vector3 beyond = Vector3.ProjectOnPlane(transform.position - waypoint, Vector3.up);
-        if (Vector3.Dot(leg, beyond) <= 0f || beyond.magnitude > PassedWaypointRadius) return;
+        if (!HasPassed(_path.Waypoints[next - 1], _path.Waypoints[next], transform.position)) return;
 
         _path.NextWaypointIndex = next + 1 < Mathf.Min(_path.AgentPath.corners.Length, _path.Waypoints.Length) ? next + 1 : -1;
     }

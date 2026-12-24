@@ -15,6 +15,7 @@ using Order = SquadOrderRunner.Order;
 public sealed class Automation : MonoBehaviour
 {
     private const float ThinkInterval = 1f; // it searches the scene
+    private const float SightMargin = 2f; // a worker stands beside the resource, not in it, and sees a body, not its centre
 
     /// <summary>Every switch is called after the node that gives it. In the order of the window.</summary>
     public static readonly UpgradeType[] Switches = { UpgradeType.AutomationPanel, UpgradeType.AutoGather, UpgradeType.AutoFight, UpgradeType.AutoBoss };
@@ -39,7 +40,7 @@ public sealed class Automation : MonoBehaviour
             SaveSlot.Current.Automation.Remove(type.ToString());
             foreach (SquadOrderRunner runner in RunnersOf(type))
                 if (type != UpgradeType.AutoBoss) runner.CancelAutomatic();
-                else if (IsRunning && IsOn(UpgradeType.AutoFight) && FightsBossUnasked(runner)) GoHome(runner); // without an order it would start the fight again in the next frame
+                else if (IsRunning && IsOn(UpgradeType.AutoFight) && FightsAtBossUnasked(runner)) GoHome(runner); // without an order it would start the fight again in the next frame
         }
         RoundManager.Instance.SaveProgress();
     }
@@ -106,11 +107,8 @@ public sealed class Automation : MonoBehaviour
     public static bool Avoids(SquadOrderRunner fighter, Health enemy) => IsRunning && IsOn(UpgradeType.AutoFight) && IsAtForbiddenBoss(enemy)
         && fighter.TryGetComponent(out CharacterRoleProfile unit) && SwitchOf(unit.Role) == UpgradeType.AutoFight;
 
-    private static bool FightsBossUnasked(SquadOrderRunner fighter)
-    {
-        Health boss = RoundManager.Instance.Boss;
-        return boss && fighter.Target == boss && (fighter.IsAutomatic || !fighter.IsSentTo(boss)) && fighter.GetComponent<CharacterRoleProfile>().IsAiControlled;
-    }
+    /// <summary>Its enemy stands at the boss, and it was not the player who has sent it there.</summary>
+    private static bool FightsAtBossUnasked(SquadOrderRunner fighter) => IsAtForbiddenBoss(fighter.Target) && (fighter.IsAutomatic || !fighter.IsSentTo(fighter.Target));
 
     private static bool GoHome(SquadOrderRunner runner) => runner.IsAutomatic = runner.TryReturn();
 
@@ -125,32 +123,39 @@ public sealed class Automation : MonoBehaviour
             && !enemies.Any(enemy => Vector3.Distance(enemy.transform.position, node.transform.position) < _guardedRadius)).ToList();
         List<Health> seen = enemies.ToList();
         enemies.RemoveAll(IsAtForbiddenBoss);
-        List<Health> attackers = WorkersRetreat ? new List<Health>() : enemies.Where(AttacksWorker).ToList();
+        List<Health> attackers = WorkersRetreat && IsOn(UpgradeType.AutoGather) ? new List<Health>() : enemies.Where(AttacksWorker).ToList();
+        bool isBaseWatched = false;
 
         foreach (CharacterRoleProfile unit in Tribe)
         {
             var runner = unit.GetComponent<SquadOrderRunner>();
             if (!unit.IsAiControlled || !IsAlive(unit.Character.CharacterHealth) || !runner.isActiveAndEnabled || !(SwitchOf(unit.Role) is UpgradeType type) || !IsOn(type)) continue;
 
-            bool isFree = runner.Current == Order.None;
-            if (type == UpgradeType.AutoFight && (isFree || runner.IsAutomatic))
+            // The boss may have come out of the fog, or the enemy has led the unit to it.
+            if (type == UpgradeType.AutoFight && FightsAtBossUnasked(runner))
             {
-                // The boss may have come out of the fog, or the enemy has led the unit to it.
-                if (IsAtForbiddenBoss(runner.Target))
-                {
-                    GoHome(runner);
-                    continue;
-                }
-                if (!attackers.Contains(runner.Target) && Nearest(runner, attackers) is Health attacker && runner.TryAttack(attacker))
-                {
-                    runner.IsAutomatic = true;
-                    continue;
-                }
+                GoHome(runner);
+                continue;
+            }
+
+            bool isFree = runner.Current == Order.None;
+            if (type == UpgradeType.AutoFight && (isFree || runner.IsAutomatic) && !attackers.Contains(runner.Target) && Nearest(runner, attackers) is Health attacker && runner.TryAttack(attacker))
+            {
+                runner.IsAutomatic = true;
+                continue;
             }
 
             if (!isFree && !(runner.IsAutomatic && runner.Current == Order.Return)) continue;
-            if (TryWork(runner, type, nodes, enemies, seen)) runner.IsAutomatic = true;
-            else if (isFree && (!RoundManager.Instance.IsAtBase(unit) || (unit.Gatherer && unit.Gatherer.Cargo > 0))) GoHome(runner);
+            bool isAtBase = RoundManager.Instance.IsAtBase(unit), isIdleWorker = isAtBase && type == UpgradeType.AutoGather;
+            if (!(isIdleWorker && isBaseWatched) && TryWork(runner, type, nodes, enemies, seen))
+            {
+                runner.IsAutomatic = true;
+                continue;
+            }
+
+            // All ways from the base go through one door. It could walk to a resource and was not sent: enemies see the way, so the others at the base need not search as long for the same answer.
+            isBaseWatched |= isIdleWorker && nodes.Any(place => place.HasWorkerCapacity && runner.CanReach(place.transform.position));
+            if (isFree && (!isAtBase || (unit.Gatherer && unit.Gatherer.Cargo > 0))) GoHome(runner);
         }
     }
 
@@ -173,8 +178,7 @@ public sealed class Automation : MonoBehaviour
             case UpgradeType.AutomationPanel:
                 return runner.CanExplore() && runner.TryExplore();
             case UpgradeType.AutoGather: // the workers sent before have taken their places
-                ResourceNode node = Nearest(runner, nodes.Where(place => place.HasWorkerCapacity),
-                    place => !WorkersRetreat || !runner.WouldMeet(place.transform.position, seen, _guardedRadius)); // it would turn back at the same enemy again and again
+                ResourceNode node = Nearest(runner, nodes.Where(place => place.HasWorkerCapacity), WorkersRetreat ? seen : null); // it would turn back at the same enemy again and again
                 return node && runner.TryGather(node);
             default:
                 Health enemy = Nearest(runner, enemies);
@@ -182,7 +186,7 @@ public sealed class Automation : MonoBehaviour
         }
     }
 
-    private static T Nearest<T>(SquadOrderRunner runner, IEnumerable<T> targets, Func<T, bool> fits = null) where T : Component =>
+    private T Nearest<T>(SquadOrderRunner runner, IEnumerable<T> targets, List<Health> watchers = null) where T : Component =>
         targets.OrderBy(target => (target.transform.position - runner.transform.position).sqrMagnitude)
-            .FirstOrDefault(target => runner.CanReach(target.transform.position) && (fits == null || fits(target)));
+            .FirstOrDefault(target => runner.CanReach(target.transform.position, watchers, _guardedRadius + SightMargin));
 }
