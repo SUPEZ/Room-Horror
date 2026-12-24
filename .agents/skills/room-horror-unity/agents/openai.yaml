@@ -1,0 +1,4 @@
+interface:
+  display_name: "Room Horror Unity"
+  short_description: "Unity workflows tailored to Room Horror"
+  default_prompt: "Use $room-horror-unity to inspect and safely modify the Room Horror Unity project."

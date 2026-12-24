@@ -1,347 +1,225 @@
+using System;
 using UnityEngine;
-using System.Collections.Generic;
+using UnityEngine.EventSystems;
 
 namespace GameModes
 {
     /// <summary>
-    /// Builder mode - allows placing buildings and structures
-    /// Handles preview placement, grid snapping, and construction validation
+    /// Placing machines and decor on the grid of the base. A purchase is paid by the click on its place, so leaving the mode costs nothing.
+    /// Without a purchase a click on a standing thing picks it up.
     /// </summary>
     public class BuilderMode : MonoBehaviour
     {
-        [Header("Building Catalog")]
-        [Tooltip("Available building prefabs")]
-        [SerializeField] private List<GameObject> _buildingPrefabs = new List<GameObject>();
-        
-        [Header("Grid Settings")]
-        [Tooltip("Enable grid snapping")]
-        [SerializeField] private bool _useGridSnapping = true;
-        
-        [Tooltip("Grid size for snapping")]
-        [SerializeField] private float _gridSize = 1f;
-
-        [Header("Preview Settings")]
-        [Tooltip("Material for valid placement preview")]
-        [SerializeField] private Material _validPreviewMaterial;
-        
-        [Tooltip("Material for invalid placement preview")]
-        [SerializeField] private Material _invalidPreviewMaterial;
-        
-        [Tooltip("Preview transparency")]
-        [SerializeField, Range(0f, 1f)] private float _previewAlpha = 0.5f;
-
-        [Header("Placement Rules")]
-        [Tooltip("Layer mask for collision checking")]
-        [SerializeField] private LayerMask _collisionCheckMask;
-        
-        [Tooltip("Minimum distance from other buildings")]
-        [SerializeField] private float _minBuildingDistance = 2f;
-
-        // Current state
-        private int _selectedBuildingIndex = 0;
-        private GameObject _currentPreview;
-        private bool _isPlacementValid;
-        private Camera _mainCamera;
-
-        public int SelectedBuildingIndex => _selectedBuildingIndex;
-        public int BuildingCount => _buildingPrefabs.Count;
-
-        private void Awake()
+        /// <summary>A thing that waits for its place.</summary>
+        public sealed class Plan
         {
-            _mainCamera = Camera.main;
+            /// <summary>Name in Russian, the key for Loc.</summary>
+            public string Title;
+            public BaseBuilding Prefab;
+            /// <summary>Null means the sprite of the prefab.</summary>
+            public Sprite Sprite;
+            /// <summary>The thing that is being moved, null for a purchase.</summary>
+            public BaseBuilding Moved;
+            /// <summary>Pays and places, false when it was refused.</summary>
+            public Func<Vector2Int, bool> Build;
+        }
+
+        private const int CellPixels = 16;
+        private const float GridHeight = 0.04f; // above the strips that mark walls on the floor
+        private const int HiddenOnMinimap = 10;
+        private static readonly Color Line = new Color(1f, 1f, 1f, 0.2f);
+        private static readonly Color Blocked = new Color(1f, 0.25f, 0.2f, 0.45f);
+        private static readonly Color Good = new Color(0.35f, 1f, 0.45f, 0.5f);
+        private static readonly Color Bad = new Color(1f, 0.25f, 0.2f, 0.5f);
+
+        private Plan _plan;
+        private SpriteRenderer _grid;
+        private SpriteRenderer _footprint;
+        private GameObject _ghost;
+        private SpriteRenderer[] _ghostPictures;
+        private float _zoomBefore;
+
+        /// <summary>The thing is under the pointer and waits for a click.</summary>
+        public bool IsPlacing => _plan != null;
+        /// <summary>What to write beside the thing under the pointer, null when there is nothing to say.</summary>
+        public string Caption { get; private set; }
+        public Vector3 CaptionPoint { get; private set; }
+        /// <summary>Cell under the pointer, checks set it instead of the mouse.</summary>
+        public Vector2Int Cell { get; set; }
+
+        public void Begin(Plan plan)
+        {
+            CameraManager cameras = CameraManager.Instance;
+            if (!cameras.IsFreeCameraActive) cameras.SetMode(CameraManager.CameraMode.FreeCamera);
+            if (_zoomBefore <= 0f) _zoomBefore = cameras.mainCamera.orthographicSize;
+            cameras.stateMachine.SetState(FreeCameraStateMachine.FreeCameraState.Builder);
+            cameras.Show(BaseGrid.Area.center, BaseGrid.Area.extents.z * 0.8f); // the whole floor of the base is on the screen
+            SetPlan(plan);
+        }
+
+        /// <summary>Picks a standing thing up, it stays where it is until the new place is clicked.</summary>
+        public void Move(BaseBuilding building) => Begin(new Plan
+        {
+            Title = building.Title, Prefab = building, Moved = building, Build = cell =>
+            {
+                if (BaseGrid.Check(cell, building.Size, building) != BaseGrid.Place.Free) return false;
+                building.MoveTo(cell);
+                return true;
+            }
+        });
+
+        public void Cancel()
+        {
+            if (enabled) CameraManager.Instance.stateMachine.SetState(FreeCameraStateMachine.FreeCameraState.Manipulator);
+        }
+
+        /// <summary>Places the thing on the current cell.</summary>
+        public bool TryPlace()
+        {
+            if (_plan == null || !_plan.Build(Cell)) return false;
+            Cancel();
+            return true;
         }
 
         private void OnEnable()
         {
-            if (_buildingPrefabs.Count > 0)
-            {
-                CreatePreview(_selectedBuildingIndex);
-            }
-            Debug.Log("[BuilderMode] Enabled - Left Click to place, Mouse Wheel to cycle buildings");
+            if (_grid == null) CreateGrid();
+            _grid.gameObject.SetActive(true);
+            DrawGrid();
         }
 
         private void OnDisable()
         {
-            DestroyPreview();
+            SetPlan(null);
+            if (_grid != null) _grid.gameObject.SetActive(false);
+            var cameras = GetComponent<CameraManager>();
+            cameras.Show(cameras.GetTargetPosition(), _zoomBefore);
+            _zoomBefore = 0f;
         }
 
         private void Update()
         {
-            HandleBuildingSelection();
-            UpdatePreviewPosition();
-            HandlePlacement();
+            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (Input.GetKeyDown(KeyCode.Escape) || (Input.GetMouseButtonDown(1) && !overUi))
+            {
+                Cancel();
+                return;
+            }
+
+            if (_plan == null)
+            {
+                PickUp(overUi);
+                return;
+            }
+
+            if (!overUi && TryGetPointer(out Vector3 point)) Cell = BaseGrid.FromWorld(point, _plan.Prefab.Size);
+            ShowPlace();
+            if (Input.GetMouseButtonDown(0) && !overUi) TryPlace();
         }
 
-        /// <summary>
-        /// Handle building type selection input
-        /// </summary>
-        private void HandleBuildingSelection()
+        private void PickUp(bool overUi)
         {
-            if (_buildingPrefabs.Count == 0) return;
+            Caption = null;
+            if (overUi || !CameraManager.Instance.PointerRaycast(out RaycastHit hit)) return;
+            var building = hit.collider.GetComponentInParent<BaseBuilding>();
+            if (building == null) return;
 
-            // Mouse wheel to cycle buildings
-            float scroll = Input.mouseScrollDelta.y;
-            if (scroll != 0f)
+            Caption = Loc.F("{0}: щёлкните, чтобы переставить", Loc.T(building.Title));
+            CaptionPoint = building.transform.position;
+            if (Input.GetMouseButtonDown(0)) Move(building);
+        }
+
+        private void ShowPlace()
+        {
+            BaseGrid.Place place = BaseGrid.Check(Cell, _plan.Prefab.Size, _plan.Moved);
+            bool good = place == BaseGrid.Place.Free;
+            Vector3 position = BaseGrid.ToWorld(Cell, _plan.Prefab.Size);
+            _footprint.transform.position = position + Vector3.up * (GridHeight + 0.01f);
+            _footprint.color = good ? Good : Bad;
+            _ghost.transform.position = position;
+            foreach (SpriteRenderer picture in _ghostPictures) picture.color = good ? new Color(1f, 1f, 1f, 0.75f) : new Color(1f, 0.5f, 0.45f, 0.6f);
+
+            CaptionPoint = position;
+            Caption = $"{Loc.T(_plan.Title)}: {(good ? Loc.T("щёлкните, чтобы поставить") : BaseGrid.Describe(place))}";
+        }
+
+        private void SetPlan(Plan plan)
+        {
+            _plan = plan;
+            Caption = null;
+            if (_ghost != null) Destroy(_ghost);
+            if (_footprint != null) _footprint.gameObject.SetActive(plan != null);
+            if (plan == null) return;
+
+            // Only the pictures of the thing, without its colliders and lights.
+            _ghost = new GameObject("Ghost of " + plan.Title);
+            var source = plan.Prefab.GetComponentInChildren<RotateTowardsCamera>(true).gameObject;
+            Transform picture = Instantiate(source, _ghost.transform).transform;
+            picture.localPosition = source.transform.localPosition;
+            foreach (Light light in picture.GetComponentsInChildren<Light>()) light.enabled = false;
+            _ghostPictures = picture.GetComponentsInChildren<SpriteRenderer>();
+            foreach (SpriteRenderer part in _ghostPictures)
             {
-                int newIndex = _selectedBuildingIndex + (scroll > 0 ? 1 : -1);
-                newIndex = (newIndex + _buildingPrefabs.Count) % _buildingPrefabs.Count;
-                
-                if (newIndex != _selectedBuildingIndex)
+                part.sharedMaterial = _grid.sharedMaterial;
+                part.gameObject.layer = HiddenOnMinimap;
+            }
+
+            if (plan.Sprite != null) _ghostPictures[0].sprite = plan.Sprite;
+            _footprint.transform.localScale = Vector3.one * plan.Prefab.Size;
+            DrawGrid();
+        }
+
+        private void CreateGrid()
+        {
+            _grid = CreateFlatPicture("Building grid");
+            _footprint = CreateFlatPicture("Place under the pointer");
+            _footprint.sprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 4, 4), Vector2.one * 0.5f, 4f);
+            _footprint.gameObject.SetActive(false);
+        }
+
+        private static SpriteRenderer CreateFlatPicture(string name)
+        {
+            var picture = new GameObject(name) { layer = HiddenOnMinimap }.AddComponent<SpriteRenderer>();
+            picture.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            return picture;
+        }
+
+        /// <summary>One picture of the whole floor: lines between cells, red hatching where nothing can stand.</summary>
+        private void DrawGrid()
+        {
+            Vector2Int size = BaseGrid.Size;
+            if (size.x <= 0 || size.y <= 0) return; // the base is not built yet
+
+            if (_grid.sprite == null)
+            {
+                var texture = new Texture2D(size.x * CellPixels + 1, size.y * CellPixels + 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+                _grid.sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), Vector2.zero, CellPixels);
+            }
+
+            Texture2D picture = _grid.sprite.texture;
+            var pixels = new Color[picture.width * picture.height];
+            for (int y = 0; y < picture.height; y++)
+                for (int x = 0; x < picture.width; x++)
                 {
-                    SelectBuilding(newIndex);
-                }
-            }
-
-            // Number keys to select specific building
-            for (int i = 0; i < Mathf.Min(9, _buildingPrefabs.Count); i++)
-            {
-                if (Input.GetKeyDown(KeyCode.Alpha1 + i))
-                {
-                    SelectBuilding(i);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Select a building type
-        /// </summary>
-        public void SelectBuilding(int index)
-        {
-            if (index < 0 || index >= _buildingPrefabs.Count) return;
-
-            _selectedBuildingIndex = index;
-            DestroyPreview();
-            CreatePreview(index);
-            
-            Debug.Log($"[BuilderMode] Selected building: {_buildingPrefabs[index].name}");
-        }
-
-        /// <summary>
-        /// Create preview object
-        /// </summary>
-        private void CreatePreview(int buildingIndex)
-        {
-            if (buildingIndex < 0 || buildingIndex >= _buildingPrefabs.Count) return;
-
-            _currentPreview = Instantiate(_buildingPrefabs[buildingIndex]);
-            _currentPreview.name = "BuildPreview";
-            
-            // Disable colliders on preview
-            foreach (Collider col in _currentPreview.GetComponentsInChildren<Collider>())
-            {
-                col.enabled = false;
-            }
-
-            // Make preview semi-transparent
-            MakePreviewTransparent(_currentPreview);
-        }
-
-        /// <summary>
-        /// Destroy current preview
-        /// </summary>
-        private void DestroyPreview()
-        {
-            if (_currentPreview != null)
-            {
-                Destroy(_currentPreview);
-                _currentPreview = null;
-            }
-        }
-
-        /// <summary>
-        /// Make preview object transparent
-        /// </summary>
-        private void MakePreviewTransparent(GameObject preview)
-        {
-            foreach (Renderer renderer in preview.GetComponentsInChildren<Renderer>())
-            {
-                Material[] materials = renderer.materials;
-                for (int i = 0; i < materials.Length; i++)
-                {
-                    Material mat = new Material(materials[i]);
-                    Color color = mat.color;
-                    color.a = _previewAlpha;
-                    mat.color = color;
-                    
-                    // Enable transparency
-                    mat.SetFloat("_Mode", 3);
-                    mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-                    mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-                    mat.SetInt("_ZWrite", 0);
-                    mat.DisableKeyword("_ALPHATEST_ON");
-                    mat.EnableKeyword("_ALPHABLEND_ON");
-                    mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-                    mat.renderQueue = 3000;
-                    
-                    materials[i] = mat;
-                }
-                renderer.materials = materials;
-            }
-        }
-
-        /// <summary>
-        /// Update preview position to follow mouse
-        /// </summary>
-        private void UpdatePreviewPosition()
-        {
-            if (_currentPreview == null || _mainCamera == null) return;
-
-            Ray ray = _mainCamera.ScreenPointToRay(Input.mousePosition);
-            Plane groundPlane = new Plane(Vector3.up, Vector3.zero);
-
-            if (groundPlane.Raycast(ray, out float distance))
-            {
-                Vector3 worldPosition = ray.GetPoint(distance);
-
-                // Apply grid snapping
-                if (_useGridSnapping)
-                {
-                    worldPosition.x = Mathf.Round(worldPosition.x / _gridSize) * _gridSize;
-                    worldPosition.z = Mathf.Round(worldPosition.z / _gridSize) * _gridSize;
+                    var cell = new Vector2Int(x / CellPixels, y / CellPixels);
+                    bool line = x % CellPixels == 0 || y % CellPixels == 0;
+                    bool hatch = (x + y) % 8 < 2;
+                    pixels[y * picture.width + x] = line ? Line : hatch && IsBlocked(cell) ? Blocked : Color.clear;
                 }
 
-                _currentPreview.transform.position = worldPosition;
-
-                // Check placement validity
-                _isPlacementValid = IsPlacementValid(worldPosition);
-                UpdatePreviewMaterial(_isPlacementValid);
-            }
+            picture.SetPixels(pixels);
+            picture.Apply();
+            _grid.transform.position = new Vector3(BaseGrid.Area.min.x, GridHeight, BaseGrid.Area.min.z);
         }
 
-        /// <summary>
-        /// Check if placement is valid at position
-        /// </summary>
-        private bool IsPlacementValid(Vector3 position)
+        private bool IsBlocked(Vector2Int cell) => BaseGrid.Check(cell, 1, _plan?.Moved) != BaseGrid.Place.Free;
+
+        private static bool TryGetPointer(out Vector3 point)
         {
-            // Check for collisions
-            Bounds bounds = GetPreviewBounds();
-            Collider[] colliders = Physics.OverlapBox(
-                position + bounds.center,
-                bounds.extents,
-                _currentPreview.transform.rotation,
-                _collisionCheckMask
-            );
-
-            if (colliders.Length > 0)
-            {
-                return false;
-            }
-
-            // Check minimum distance from other buildings
-            GameObject[] buildings = GameObject.FindGameObjectsWithTag("Building");
-            foreach (GameObject building in buildings)
-            {
-                if (Vector3.Distance(position, building.transform.position) < _minBuildingDistance)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        /// <summary>
-        /// Get bounds of preview object
-        /// </summary>
-        private Bounds GetPreviewBounds()
-        {
-            if (_currentPreview == null) return new Bounds(Vector3.zero, Vector3.one);
-
-            Bounds bounds = new Bounds(_currentPreview.transform.position, Vector3.zero);
-            foreach (Renderer renderer in _currentPreview.GetComponentsInChildren<Renderer>())
-            {
-                bounds.Encapsulate(renderer.bounds);
-            }
-            return bounds;
-        }
-
-        /// <summary>
-        /// Update preview material based on validity
-        /// </summary>
-        private void UpdatePreviewMaterial(bool isValid)
-        {
-            // TODO: Apply valid/invalid materials to preview
-            // For now, change color
-            Color targetColor = isValid ? Color.green : Color.red;
-            targetColor.a = _previewAlpha;
-
-            foreach (Renderer renderer in _currentPreview.GetComponentsInChildren<Renderer>())
-            {
-                foreach (Material mat in renderer.materials)
-                {
-                    mat.color = targetColor;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Handle placement input
-        /// </summary>
-        private void HandlePlacement()
-        {
-            // Left click to place
-            if (Input.GetMouseButtonDown(0))
-            {
-                if (_isPlacementValid)
-                {
-                    PlaceBuilding();
-                }
-                else
-                {
-                    Debug.LogWarning("[BuilderMode] Cannot place building here - invalid location");
-                }
-            }
-
-            // Right click to cancel/rotate
-            if (Input.GetMouseButtonDown(1))
-            {
-                RotatePreview(90f);
-            }
-        }
-
-        /// <summary>
-        /// Place the building at current preview position
-        /// </summary>
-        private void PlaceBuilding()
-        {
-            if (_currentPreview == null) return;
-
-            Vector3 position = _currentPreview.transform.position;
-            Quaternion rotation = _currentPreview.transform.rotation;
-
-            // Instantiate actual building
-            GameObject building = Instantiate(_buildingPrefabs[_selectedBuildingIndex], position, rotation);
-            building.tag = "Building";
-
-            Debug.Log($"[BuilderMode] Placed building: {building.name} at {position}");
-
-            // Recreate preview
-            DestroyPreview();
-            CreatePreview(_selectedBuildingIndex);
-        }
-
-        /// <summary>
-        /// Rotate preview by angle
-        /// </summary>
-        private void RotatePreview(float angle)
-        {
-            if (_currentPreview != null)
-            {
-                _currentPreview.transform.Rotate(Vector3.up, angle);
-            }
-        }
-
-        /// <summary>
-        /// Get current selected building name
-        /// </summary>
-        public string GetSelectedBuildingName()
-        {
-            if (_selectedBuildingIndex >= 0 && _selectedBuildingIndex < _buildingPrefabs.Count)
-            {
-                return _buildingPrefabs[_selectedBuildingIndex].name;
-            }
-            return "None";
+            Ray ray = CameraManager.Instance.mainCamera.ScreenPointToRay(Input.mousePosition);
+            bool hits = new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float distance);
+            point = ray.GetPoint(distance);
+            return hits;
         }
     }
 }
-

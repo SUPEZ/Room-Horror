@@ -11,8 +11,11 @@ public class CharacterGatherer : MonoBehaviour
 {
     [Header("Movement")]
     [SerializeField] [Min(0.05f)] private float _slotArrivalThreshold = 0.35f;
-    [SerializeField] [Min(0.05f)] private float _cornerReachThreshold = 0.4f;
+    [SerializeField] [Min(0.05f)] private float _cornerReachThreshold = 0.25f;
     [SerializeField] private bool _faceResourceWhileGathering = false;
+
+    [Header("Cargo")]
+    [SerializeField] [Min(1), Tooltip("Without upgrades and machines")] private int _capacity = 20;
 
     [Header("Pathfinding")]
     [SerializeField] [Min(0.1f)] private float _pathValidationSampleDistance = 2f;
@@ -39,6 +42,7 @@ public class CharacterGatherer : MonoBehaviour
     private int _currentCornerIndex;
     private float _lastPathRebuildTime;
     private Vector3 _currentPathTarget;
+    private Transform _cargoPicture;
 
     public GatherTask CurrentTask => _currentTask;
     public GatherTask LastTask => _lastTask;
@@ -46,14 +50,27 @@ public class CharacterGatherer : MonoBehaviour
     public bool HasActiveTask => _currentTask != null && !_currentTask.IsTerminal;
     public bool IsGathering => _currentTask != null && _currentTask.State == GatherTaskState.Gathering;
 
+    /// <summary>Gathered resources the unit carries until it comes to the dungeon master.</summary>
+    public int Cargo { get; private set; }
+    public ResourceType CargoType { get; private set; }
+    public int Capacity => _capacity + ExtraCapacity;
+    /// <summary>From upgrades and machines.</summary>
+    public int ExtraCapacity { get; set; }
+    /// <summary>Multiplier of the gathering speed.</summary>
+    public float WorkSpeed { get; set; } = 1f;
+    public bool IsFull => Cargo >= Capacity;
+
     private void Awake()
     {
+        _cargoPicture = transform.Find("Visual/Cargo");
         RefreshCachedComponents();
         _activePath = new NavMeshPath();
     }
 
     private void Update()
     {
+        FeedDungeonMaster();
+
         if (!HasActiveTask)
         {
             return;
@@ -171,15 +188,7 @@ public class CharacterGatherer : MonoBehaviour
             return false;
         }
 
-        if (HasActiveTask)
-        {
-            if (_currentTask.ResourceNode == resourceNode)
-            {
-                return true;
-            }
-
-            CancelCurrentTask();
-        }
+        if (HasTaskFor(resourceNode)) return true;
 
         if (!resourceNode.TryReserveClosestSlot(transform, transform.position, out ResourceApproachSlot reservedSlot))
         {
@@ -190,7 +199,8 @@ public class CharacterGatherer : MonoBehaviour
         GatherTask newTask = new GatherTask(resourceNode, reservedSlot, transform);
         Vector3 slotPosition = newTask.SlotWorldPosition;
 
-        if (!TryBuildPathTo(slotPosition))
+        var nextPath = new NavMeshPath();
+        if (!TryCalculatePath(slotPosition, nextPath, out Vector3 destination))
         {
             resourceNode.ReleaseSlot(transform);
             newTask.Fail("No NavMesh path to reserved gather slot.");
@@ -199,6 +209,9 @@ public class CharacterGatherer : MonoBehaviour
             return false;
         }
 
+        if (HasActiveTask) CancelCurrentTask();
+        _activePath = nextPath;
+        SetPathTarget(destination);
         _currentTask = newTask;
         _currentTaskOwnsBrain = pauseBrainWhileTaskActive;
 
@@ -250,8 +263,8 @@ public class CharacterGatherer : MonoBehaviour
             return;
         }
 
-        float distanceToSlot = GetPlanarDistance(transform.position, slotPosition);
-        if (distanceToSlot <= _slotArrivalThreshold)
+        // The path ends at the NavMesh point nearest to the slot, a slot beside a wall is out of reach itself.
+        if (GetPlanarDistance(transform.position, _currentPathTarget) <= _slotArrivalThreshold)
         {
             StopMovement();
             _currentTask.BeginGathering();
@@ -306,27 +319,55 @@ public class CharacterGatherer : MonoBehaviour
             FaceResource(resourceNode.transform.position);
         }
 
-        if (_currentTask.TimeInCurrentState < resourceNode.GatherDuration)
+        if (_currentTask.TimeInCurrentState < resourceNode.GatherDuration / WorkSpeed)
         {
             return;
         }
 
-        if (!resourceNode.TryGatherCycle(out int gatheredAmount))
+        // Another kind of cargo is taken home before, see SquadOrderRunner.
+        int carried = CargoType == resourceNode.Type ? Cargo : 0;
+        if (!resourceNode.TryGatherCycle(Capacity - carried, out int gatheredAmount))
         {
             FailCurrentTask("Gather cycle finished but resource had no amount left.");
             return;
         }
 
-        if (CollectedResourcesManager.HasInstance)
+        SetCargo(resourceNode.Type, carried + gatheredAmount);
+        if (!IsFull && resourceNode.CanBeGathered)
         {
-            CollectedResourcesManager.Instance.AddResource(resourceNode.Type, gatheredAmount);
+            _currentTask.BeginGathering();
+            return;
         }
 
-        _currentTask.Complete(gatheredAmount);
+        _currentTask.Complete(Cargo);
         _lastTask = _currentTask;
         NotifyTaskCompleted(_currentTask);
         LogVerbose($"{name} gathered {gatheredAmount} {resourceNode.Type} from {resourceNode.name}.");
         FinishTaskCleanup();
+    }
+
+    /// <summary>Works under direct control too: it is enough to come close.</summary>
+    private void FeedDungeonMaster()
+    {
+        DungeonMaster master = DungeonMaster.Current;
+        if (master != null && master.IsNear(transform.position)) GiveCargo();
+    }
+
+    /// <summary>The cargo goes to the stock, from any distance.</summary>
+    public void GiveCargo()
+    {
+        DungeonMaster master = DungeonMaster.Current;
+        if (Cargo == 0 || master == null) return;
+
+        master.Feed(CargoType, Cargo);
+        SetCargo(CargoType, 0);
+    }
+
+    public void SetCargo(ResourceType type, int amount)
+    {
+        CargoType = type;
+        Cargo = amount;
+        if (_cargoPicture != null) _cargoPicture.gameObject.SetActive(amount > 0);
     }
 
     private void FailCurrentTask(string reason)
@@ -383,6 +424,14 @@ public class CharacterGatherer : MonoBehaviour
 
     private bool TryBuildPathTo(Vector3 targetPosition)
     {
+        if (!TryCalculatePath(targetPosition, _activePath, out Vector3 destination)) return false;
+        SetPathTarget(destination);
+        return true;
+    }
+
+    private bool TryCalculatePath(Vector3 targetPosition, NavMeshPath path, out Vector3 destination)
+    {
+        destination = targetPosition;
         int areaMask = _pathfinder != null ? _pathfinder.AreaMask : NavMesh.AllAreas;
         float sampleDistance = _pathfinder != null ? Mathf.Max(_pathfinder.ClosestPointThreshold, _pathValidationSampleDistance) : _pathValidationSampleDistance;
 
@@ -394,21 +443,16 @@ public class CharacterGatherer : MonoBehaviour
             return false;
         }
 
-        if (_activePath == null)
-        {
-            _activePath = new NavMeshPath();
-        }
+        destination = targetHit.position;
+        return NavMesh.CalculatePath(startHit.position, destination, areaMask, path)
+            && path.status == NavMeshPathStatus.PathComplete && path.corners.Length > 0;
+    }
 
-        bool pathCalculated = NavMesh.CalculatePath(startHit.position, targetHit.position, areaMask, _activePath);
-        if (!pathCalculated || _activePath.status != NavMeshPathStatus.PathComplete || _activePath.corners == null || _activePath.corners.Length == 0)
-        {
-            return false;
-        }
-
-        _currentPathTarget = targetHit.position;
+    private void SetPathTarget(Vector3 destination)
+    {
+        _currentPathTarget = destination;
         _currentCornerIndex = _activePath.corners.Length > 1 ? 1 : 0;
         _lastPathRebuildTime = Time.time;
-        return true;
     }
 
     private void AdvanceCornerIndexIfNeeded()

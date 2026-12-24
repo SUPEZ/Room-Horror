@@ -12,7 +12,7 @@ namespace TurnBasedStrategyFramework.Unity.Examples.Legacy.Example4.AI.Evaluator
     /// </summary>
     public readonly struct CaptureDefenceTargetEvaluator : ITargetEvaluator
     {
-        [SerializeField] public readonly float Weight { get; }
+        public readonly float Weight { get; }
         public readonly ScriptableObject _structureUnitType;
 
         public CaptureDefenceTargetEvaluator(float weight, ScriptableObject structureUnitType)

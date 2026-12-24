@@ -1,0 +1,93 @@
+using System;
+using UnityEngine;
+
+/// <summary>What the tribe finds in a round: a blueprint, a map, a captive. Somebody has to come close, a blueprint can also be clicked.</summary>
+[AddComponentMenu("Room Horror/Rounds/Round Find")]
+public class RoundFind : MonoBehaviour
+{
+    public enum Kind
+    {
+        /// <summary>The dungeon master learns to build one more machine.</summary>
+        Blueprint,
+        /// <summary>The fog around goes away.</summary>
+        Map,
+        /// <summary>Joins the tribe for free when the guards are dead.</summary>
+        Captive
+    }
+
+    private const float Reach = 1.6f;
+    private const int MapDistance = 12;
+
+    [SerializeField] private Kind _kind;
+    [SerializeField, Tooltip("Shows the drawing of the machine or the captive")] private SpriteRenderer _picture;
+    [SerializeField, Tooltip("Drawings in the order of MachineType")] private Sprite[] _blueprints;
+
+    /// <summary>The tribe has got it.</summary>
+    public static event Action<RoundFind> Taken;
+
+    public bool IsTaken { get; private set; }
+
+    public Kind Type => _kind;
+    public CharacterRoleType Role { get; set; }
+    public MachineType Machine { get; set; }
+    /// <summary>Guards of a captive are still alive.</summary>
+    public Func<bool> IsGuarded { get; set; }
+
+    private void Start()
+    {
+        if (_kind == Kind.Blueprint) _picture.sprite = _blueprints[(int)Machine];
+        if (_kind == Kind.Captive) _picture.color = Color.Lerp(Color.white, CharacterSpawner.Instance.GetRole(Role).LightColor, 0.35f);
+    }
+
+    private void Update()
+    {
+        foreach (CharacterRoleProfile unit in CharacterTaskManager.Instance.RegisteredCharacters)
+        {
+            if (Vector3.ProjectOnPlane(unit.transform.position - transform.position, Vector3.up).magnitude > Reach) continue;
+            TryTake();
+            return;
+        }
+    }
+
+    /// <summary>A click from any distance: a blueprint is taken, the others need somebody to come.</summary>
+    /// <returns>What to do, null when there is nothing to say.</returns>
+    public string Click()
+    {
+        if (_kind == Kind.Blueprint)
+        {
+            TryTake();
+            return null;
+        }
+
+        return IsGuarded != null && IsGuarded()
+            ? Loc.T("Клетку стерегут враги")
+            : Loc.T("Выберите юнита и щёлкните сюда правой кнопкой");
+    }
+
+    /// <summary>False while the guards are alive.</summary>
+    public bool TryTake()
+    {
+        if (IsTaken) return true;
+        if (IsGuarded != null && IsGuarded()) return false;
+
+        IsTaken = true; // before everything else: learning a blueprint already saves the round
+        Upgrades.Current.StudyFind();
+        switch (_kind)
+        {
+            case Kind.Blueprint:
+                DungeonMaster.Current.Learn(Machine);
+                break;
+            case Kind.Map:
+                FogOfWar.Current.Look(FogOfWar.Current.CellOf(transform.position), MapDistance);
+                break;
+            case Kind.Captive:
+                CharacterSpawner.Instance.SpawnCharacter(Role, transform.position);
+                break;
+        }
+
+        RoundManager.Instance.SaveProgress();
+        Destroy(gameObject);
+        Taken?.Invoke(this);
+        return true;
+    }
+}

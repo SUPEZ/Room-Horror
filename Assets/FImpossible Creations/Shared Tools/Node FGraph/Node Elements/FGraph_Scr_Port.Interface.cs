@@ -31,7 +31,7 @@ namespace FIMSpace.Graph
     }
 
     /// <summary> Thanks to this ports are working on the build </summary>
-    [SerializeField]
+    [System.Serializable]
     public class PortHandler
     {
         FGraph_NodeBase parentNode;

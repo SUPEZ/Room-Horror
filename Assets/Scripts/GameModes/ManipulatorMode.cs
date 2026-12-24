@@ -1,5 +1,9 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using GameResources;
+using MoreMountains.TopDownEngine;
 
 namespace GameModes
 {
@@ -22,9 +26,9 @@ namespace GameModes
         [Header("Selection Visuals")]
         [Tooltip("Color for selection box")]
         [SerializeField] private Color _selectionBoxColor = Color.cyan;
-        
-        [Tooltip("Highlight color for selected units")]
-        [SerializeField] private Color _highlightColor = Color.yellow;
+
+        [Min(1f)]
+        [SerializeField] private float _dragThreshold = 8f;
 
         // Current selection
         private List<GameObject> _selectedUnits = new List<GameObject>();
@@ -36,6 +40,34 @@ namespace GameModes
         private Camera _mainCamera;
 
         public IReadOnlyList<GameObject> SelectedUnits => _selectedUnits;
+        public event Action SelectionChanged;
+        /// <summary>Right click on a tribesman.</summary>
+        public event Action<CharacterRoleProfile> UnitMenuRequested;
+        /// <summary>Right click on a machine or decor.</summary>
+        public event Action<BaseBuilding> BuildingMenuRequested;
+
+        private CharacterProvider _lastClicked;
+        private bool _tracking;
+        private string _feedback;
+        private float _feedbackUntil;
+        public int LastAcceptedOrderCount { get; private set; }
+
+        public bool IsBoxSelecting => _isBoxSelecting;
+        /// <summary>Rubber band in screen pixels.</summary>
+        public Rect SelectionBox => BuildScreenSelectionRect(_boxSelectStart, Input.mousePosition);
+        /// <summary>Result of the last order while it is fresh, otherwise null.</summary>
+        public string Feedback => Time.unscaledTime < _feedbackUntil ? _feedback : null;
+
+        public CharacterProvider PreferredCharacter
+        {
+            get
+            {
+                if (_lastClicked != null && _lastClicked.CanBeControlled && _selectedUnits.Contains(_lastClicked.gameObject)) return _lastClicked;
+                foreach (var unit in CharactersCoordinator.Instance.AllCharacters)
+                    if (unit != null && unit.CanBeControlled && _selectedUnits.Contains(unit.gameObject)) return unit;
+                return null;
+            }
+        }
 
         private void Awake()
         {
@@ -58,7 +90,7 @@ namespace GameModes
 
         private void OnDisable()
         {
-            ClearSelection();
+            _tracking = _isBoxSelecting = false;
             if (_selectionBoxRenderer != null)
             {
                 _selectionBoxRenderer.gameObject.SetActive(false);
@@ -67,7 +99,29 @@ namespace GameModes
 
         private void Update()
         {
+            if (_mainCamera == null) _mainCamera = Camera.main;
+            if (_mainCamera == null) return;
+            if (_selectedUnits.RemoveAll(unit => unit == null || !unit.activeInHierarchy) > 0)
+            {
+                if (_lastClicked == null || !_selectedUnits.Contains(_lastClicked.gameObject)) _lastClicked = null;
+                NotifySelectionChanged();
+            }
+            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (overUi && !_tracking)
+            {
+                if (Input.GetMouseButtonDown(1))
+                    Debug.LogWarning($"[SquadOrder] Right click ignored because the pointer is over UI. Selected: {_selectedUnits.Count}.", this);
+                return;
+            }
+            // A rubber band that was started in the level goes on over the windows.
             HandleSelectionInput();
+            if (Input.GetMouseButtonDown(1) && !overUi)
+            {
+                Debug.Log($"[SquadOrder] Right click received at screen position {Input.mousePosition}. Selected: {_selectedUnits.Count}.", this);
+                if (OpenMenuAtPointer()) return;
+                if (_selectedUnits.Count > 0) OrderAtPointer();
+                else Debug.LogWarning("[SquadOrder] Command ignored because no units are selected.", this);
+            }
         }
 
         /// <summary>
@@ -80,32 +134,26 @@ namespace GameModes
             // Left mouse button down - start selection
             if (Input.GetMouseButtonDown(0))
             {
+                _tracking = true;
                 _boxSelectStart = Input.mousePosition;
                 _isBoxSelecting = false;
             }
 
+            if (!_tracking) return;
             // Left mouse button held - check for box selection
             if (Input.GetMouseButton(0))
             {
-                float distance = Vector3.Distance(Input.mousePosition, _boxSelectStart);
-                if (distance > 10f && !_isBoxSelecting)
+                var dragDelta = (Vector2)Input.mousePosition - (Vector2)_boxSelectStart;
+                if (dragDelta.sqrMagnitude >= _dragThreshold * _dragThreshold && !_isBoxSelecting)
                 {
                     _isBoxSelecting = true;
-                    if (_selectionBoxRenderer != null)
-                    {
-                        _selectionBoxRenderer.gameObject.SetActive(true);
-                    }
-                }
-
-                if (_isBoxSelecting)
-                {
-                    UpdateSelectionBox();
                 }
             }
 
             // Left mouse button up - complete selection
             if (Input.GetMouseButtonUp(0))
             {
+                _tracking = false;
                 if (_isBoxSelecting)
                 {
                     PerformBoxSelection();
@@ -123,68 +171,24 @@ namespace GameModes
         }
 
         /// <summary>
-        /// Update visual representation of selection box
-        /// </summary>
-        private void UpdateSelectionBox()
-        {
-            if (_selectionBoxRenderer == null) return;
-
-            Vector3 start = _boxSelectStart;
-            Vector3 end = Input.mousePosition;
-
-            // Convert to world space (on ground plane)
-            Ray startRay = _mainCamera.ScreenPointToRay(start);
-            Ray endRay = _mainCamera.ScreenPointToRay(end);
-
-            Plane groundPlane = new Plane(Vector3.up, Vector3.zero);
-
-            if (groundPlane.Raycast(startRay, out float startDist) && 
-                groundPlane.Raycast(endRay, out float endDist))
-            {
-                Vector3 worldStart = startRay.GetPoint(startDist);
-                Vector3 worldEnd = endRay.GetPoint(endDist);
-
-                // Create box corners
-                Vector3[] corners = new Vector3[5];
-                corners[0] = worldStart;
-                corners[1] = new Vector3(worldEnd.x, worldStart.y, worldStart.z);
-                corners[2] = worldEnd;
-                corners[3] = new Vector3(worldStart.x, worldEnd.y, worldEnd.z);
-                corners[4] = worldStart; // Close the box
-
-                _selectionBoxRenderer.positionCount = 5;
-                _selectionBoxRenderer.SetPositions(corners);
-            }
-        }
-
-        /// <summary>
         /// Perform box selection
         /// </summary>
         private void PerformBoxSelection()
         {
-            if (!Input.GetKey(KeyCode.LeftShift))
+            if (!IsAdditiveSelection())
             {
                 ClearSelection();
             }
 
-            // Get screen bounds
-            Vector3 start = _boxSelectStart;
-            Vector3 end = Input.mousePosition;
-
-            Rect selectionRect = new Rect(
-                Mathf.Min(start.x, end.x),
-                Mathf.Min(start.y, end.y),
-                Mathf.Abs(start.x - end.x),
-                Mathf.Abs(start.y - end.y)
-            );
+            Rect selectionRect = BuildScreenSelectionRect(_boxSelectStart, Input.mousePosition);
 
             // Find all selectable objects
-            GameObject[] allUnits = GameObject.FindGameObjectsWithTag("NPC");
-            
-            foreach (GameObject unit in allUnits)
+            foreach (var provider in CharactersCoordinator.Instance.AllCharacters)
             {
+                if (provider == null || !provider.CanBeControlled) continue;
+                var unit = provider.gameObject;
                 Vector3 screenPos = _mainCamera.WorldToScreenPoint(unit.transform.position);
-                if (selectionRect.Contains(new Vector2(screenPos.x, screenPos.y)))
+                if (screenPos.z > 0f && ScreenSelectionContains(selectionRect, screenPos))
                 {
                     AddToSelection(unit);
                 }
@@ -198,25 +202,51 @@ namespace GameModes
         /// </summary>
         private void PerformClickSelection()
         {
-            Ray ray = _mainCamera.ScreenPointToRay(Input.mousePosition);
-            
-            if (Physics.Raycast(ray, out RaycastHit hit, 1000f, _selectableLayerMask))
+            if (CameraManager.Instance.PointerRaycast(out RaycastHit hit, _selectableLayerMask.value == 0 ? Physics.DefaultRaycastLayers : _selectableLayerMask.value))
             {
-                if (!Input.GetKey(KeyCode.LeftShift))
+                if (!IsAdditiveSelection())
                 {
                     ClearSelection();
                 }
 
-                AddToSelection(hit.collider.gameObject);
-                Debug.Log($"[ManipulatorMode] Selected: {hit.collider.gameObject.name}");
+                var provider = hit.collider.GetComponentInParent<CharacterProvider>();
+                if (provider != null && provider.CanBeControlled)
+                {
+                    _lastClicked = provider;
+                    AddToSelection(provider.gameObject);
+                }
+
+                var master = hit.collider.GetComponentInParent<DungeonMaster>();
+                if (master != null) master.Click();
+
+                var find = hit.collider.GetComponentInParent<RoundFind>();
+                if (find != null)
+                {
+                    string advice = find.Click();
+                    if (advice != null) Tell(advice);
+                }
             }
             else
             {
-                if (!Input.GetKey(KeyCode.LeftShift))
+                if (!IsAdditiveSelection())
                 {
                     ClearSelection();
                 }
             }
+        }
+
+        public void SelectTribe()
+        {
+            ClearSelection();
+            foreach (var unit in CharactersCoordinator.Instance.AllCharacters)
+                if (unit != null && unit.CanBeControlled) AddToSelection(unit.gameObject);
+        }
+
+        /// <summary>Selects one unit instead of everything selected before.</summary>
+        public void Select(GameObject unit)
+        {
+            ClearSelection();
+            AddToSelection(unit);
         }
 
         /// <summary>
@@ -224,11 +254,27 @@ namespace GameModes
         /// </summary>
         private void AddToSelection(GameObject unit)
         {
-            if (!_selectedUnits.Contains(unit))
+            if (unit != null && !_selectedUnits.Contains(unit))
             {
                 _selectedUnits.Add(unit);
-                HighlightUnit(unit, true);
+                NotifySelectionChanged();
             }
+        }
+
+        public void RemoveFromSelection(GameObject unit)
+        {
+            if (unit == null || !_selectedUnits.Remove(unit)) return;
+            if (_lastClicked != null && _lastClicked.gameObject == unit) _lastClicked = null;
+            NotifySelectionChanged();
+        }
+
+        public void SetPrimarySelection(GameObject unit)
+        {
+            if (unit == null || !_selectedUnits.Contains(unit)) return;
+            var provider = unit.GetComponent<CharacterProvider>();
+            if (provider == null || !provider.CanBeControlled || provider == _lastClicked) return;
+            _lastClicked = provider;
+            NotifySelectionChanged();
         }
 
         /// <summary>
@@ -236,57 +282,147 @@ namespace GameModes
         /// </summary>
         public void ClearSelection()
         {
-            foreach (GameObject unit in _selectedUnits)
-            {
-                if (unit != null)
-                {
-                    HighlightUnit(unit, false);
-                }
-            }
+            if (_selectedUnits.Count == 0 && _lastClicked == null) return;
+            _lastClicked = null;
             _selectedUnits.Clear();
+            NotifySelectionChanged();
         }
 
-        /// <summary>
-        /// Highlight/unhighlight a unit
-        /// </summary>
-        private void HighlightUnit(GameObject unit, bool highlight)
+        private void NotifySelectionChanged() => SelectionChanged?.Invoke();
+
+        public static Rect BuildScreenSelectionRect(Vector2 start, Vector2 end) => new Rect(
+            Mathf.Min(start.x, end.x),
+            Mathf.Min(start.y, end.y),
+            Mathf.Abs(start.x - end.x),
+            Mathf.Abs(start.y - end.y));
+
+        public static bool ScreenSelectionContains(Rect selectionRect, Vector2 screenPoint) =>
+            screenPoint.x >= selectionRect.xMin && screenPoint.x <= selectionRect.xMax &&
+            screenPoint.y >= selectionRect.yMin && screenPoint.y <= selectionRect.yMax;
+
+        private static bool IsAdditiveSelection() =>
+            Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+
+        private bool OpenMenuAtPointer()
         {
-            // TODO: Implement visual highlighting (outline shader, particle effect, etc.)
-            // For now, just log
-            // Could add a component or modify material
+            if (!CameraManager.Instance.PointerRaycast(out RaycastHit hit)) return false;
+
+            var building = hit.collider.GetComponentInParent<BaseBuilding>();
+            if (building != null) BuildingMenuRequested?.Invoke(building);
+
+            var provider = hit.collider.GetComponentInParent<CharacterProvider>();
+            bool isUnit = provider != null && provider.CanBeControlled;
+            if (isUnit) UnitMenuRequested?.Invoke(provider.GetComponent<CharacterRoleProfile>());
+            return building != null || isUnit;
         }
 
-        /// <summary>
-        /// Assign decision to selected units
-        /// </summary>
-        public void AssignDecisionToSelected(string decisionType)
+        /// <summary>The card of the unit in the squad window opens the same menu.</summary>
+        public void RequestMenu(CharacterRoleProfile unit) => UnitMenuRequested?.Invoke(unit);
+
+        /// <summary>Shows a short message in the squad window.</summary>
+        public void Tell(string text)
         {
-            if (_selectedUnits.Count == 0)
+            _feedback = text;
+            _feedbackUntil = Time.unscaledTime + 3f;
+        }
+
+        /// <summary>The units that get an order from the menu of a unit: the selected ones of its role, or only the unit.</summary>
+        public List<CharacterRoleProfile> UnitsLike(CharacterRoleProfile unit)
+        {
+            var units = new List<CharacterRoleProfile>();
+            if (_selectedUnits.Contains(unit.gameObject))
+                foreach (GameObject selected in _selectedUnits)
+                    if (selected && selected.TryGetComponent(out CharacterRoleProfile profile) && profile.Role == unit.Role) units.Add(profile);
+            if (units.Count == 0) units.Add(unit);
+            return units;
+        }
+
+        private void OrderAtPointer()
+        {
+            if (!CameraManager.Instance.PointerRaycast(out var hit))
             {
-                Debug.LogWarning("[ManipulatorMode] No units selected");
+                Debug.LogWarning($"[SquadOrder] Pointer ray hit nothing at screen position {Input.mousePosition}.", this);
                 return;
             }
 
-            foreach (GameObject unit in _selectedUnits)
+            Debug.Log($"[SquadOrder] Pointer hit '{hit.collider.name}' on layer {hit.collider.gameObject.layer} at {hit.point}, distance {hit.distance:0.00}, normal {hit.normal}.", hit.collider);
+            var health = hit.collider.GetComponentInParent<Health>();
+            var resource = hit.collider.GetComponentInParent<ResourceNode>();
+            if (health && health.gameObject.layer == SquadOrderRunner.HostileLayer)
             {
-                if (unit != null)
-                {
-                    // TODO: Implement decision assignment through NPCDecisionSystem
-                    Debug.Log($"[ManipulatorMode] Assigning decision '{decisionType}' to {unit.name}");
-                }
+                Debug.Log($"[SquadOrder] Classified as attack command for '{health.name}'.", health);
+                Dispatch(hit.point, null, health);
+            }
+            else if (resource)
+            {
+                Debug.Log($"[SquadOrder] Classified as gather command for '{resource.name}'.", resource);
+                Dispatch(hit.point, resource, null);
+            }
+            else if (hit.collider.GetComponentInParent<DungeonMaster>())
+            {
+                Debug.Log("[SquadOrder] Classified as return command.", hit.collider);
+                Dispatch(hit.point, null, null, true);
+            }
+            else if (hit.collider.GetComponentInParent<RoundFind>())
+            {
+                // The side of a cage is not a floor, but the player means the cage.
+                OrderMoveTo(hit.collider.GetComponentInParent<RoundFind>().transform.position);
+            }
+            else if (!hit.collider.GetComponentInParent<CharacterProvider>() && hit.normal.y > 0.5f)
+            {
+                Debug.Log($"[SquadOrder] Classified as move command to {hit.point}.", hit.collider);
+                OrderMoveTo(hit.point);
+            }
+            else
+            {
+                Debug.LogWarning($"[SquadOrder] Hit was not a valid command target. Character: {hit.collider.GetComponentInParent<CharacterProvider>() != null}, upward normal: {hit.normal.y:0.00}.", hit.collider);
             }
         }
 
-        /// <summary>
-        /// Order selected units to move to position
-        /// </summary>
-        public void OrderMoveTo(Vector3 position)
-        {
-            if (_selectedUnits.Count == 0) return;
+        public void OrderMoveTo(Vector3 position) => Dispatch(position, null, null);
 
-            Debug.Log($"[ManipulatorMode] Ordering {_selectedUnits.Count} units to move to {position}");
-            
-            // TODO: Implement movement orders through NPC system
+        /// <summary>Sends the selected units to the dungeon master.</summary>
+        public void OrderReturn() => Dispatch(Vector3.zero, null, null, true);
+
+        private void Dispatch(Vector3 point, ResourceNode resource, Health enemy, bool toDungeonMaster = false)
+        {
+            string orderName = enemy ? "Attack" : resource ? "Gather" : toDungeonMaster ? "Return" : "Move";
+            Debug.Log($"[SquadOrder] Dispatching {orderName} to {_selectedUnits.Count} unit(s). Requested point: {point}.", this);
+            int accepted = 0;
+            for (int i = 0; i < _selectedUnits.Count; i++)
+            {
+                var unit = _selectedUnits[i];
+                if (!unit)
+                {
+                    Debug.LogWarning($"[SquadOrder] Unit at selection index {i} is missing and cannot receive {orderName}.", this);
+                    continue;
+                }
+                if (!unit.TryGetComponent<SquadOrderRunner>(out var runner))
+                {
+                    runner = unit.AddComponent<SquadOrderRunner>();
+                    Debug.Log($"[SquadOrder] Added SquadOrderRunner to '{unit.name}'.", unit);
+                }
+                bool ok;
+                if (enemy) ok = runner.TryAttack(enemy);
+                else if (resource) ok = runner.TryGather(resource);
+                else if (toDungeonMaster) ok = runner.TryReturn();
+                else
+                {
+                    float angle = i * 2.4f;
+                    var offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * Mathf.Sqrt(i) * 1.35f;
+                    ok = runner.TryMove(point + offset);
+                    if (!ok && offset.sqrMagnitude > 0f) ok = runner.TryMove(point);
+                }
+                if (ok)
+                {
+                    accepted++;
+                    Debug.Log($"[SquadOrder] {orderName} accepted by '{unit.name}'.", unit);
+                }
+                else Debug.LogWarning($"[SquadOrder] {orderName} rejected by '{unit.name}'. See the preceding SquadOrderRunner warning for the reason.", unit);
+            }
+            LastAcceptedOrderCount = accepted;
+            Tell(Loc.F("Приказ принят: {0} из {1}", accepted, _selectedUnits.Count));
+            Debug.Log($"[SquadOrder] {orderName} result: accepted {accepted}/{_selectedUnits.Count}.", this);
         }
     }
 }

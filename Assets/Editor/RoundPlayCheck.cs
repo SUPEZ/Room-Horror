@@ -1,0 +1,1059 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using GameResources;
+using MoreMountains.Tools;
+using MoreMountains.TopDownEngine;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+using CorridorSide = StagedDungeonGenerationManager.CorridorSide;
+using Object = UnityEngine.Object;
+using static PlayCheck;
+
+/// <summary>
+/// Plays the whole loop in Play Mode: base, round, gathering, feeding, purchases, fights, boss, return, defeat, save slot.
+/// Run it from the menu or with -batchmode -executeMethod RoundPlayCheck.Run. It uses its own save slot.
+/// </summary>
+[InitializeOnLoad]
+public static class RoundPlayCheck
+{
+    private const string Pending = "RoundPlayCheck.Pending";
+    private const int CheckSlot = 99;
+    private const float Speed = 4f;
+    private const string LastSlotKey = "RoomHorror.LastSlot";
+
+    static RoundPlayCheck() => PlayCheck.Resume(nameof(RoundPlayCheck), CheckSlot, Check(), Speed); // fast, the check takes about a minute then
+
+    [MenuItem("Tools/Room Horror/Check the Round Loop (Play Mode)")]
+    public static void Run() => PlayCheck.Start(nameof(RoundPlayCheck), CheckSlot);
+
+    private static List<CharacterRoleProfile> Tribe => CharacterTaskManager.Instance.RegisteredCharacters;
+    private static int Cardboard => CollectedResourcesManager.Instance.GetAmount(DungeonMaster.Currency);
+    private static StagedDungeonGenerationManager Generator => Object.FindFirstObjectByType<StagedDungeonGenerationManager>();
+
+    private static IEnumerator Check()
+    {
+        CheckLayouts();
+
+        yield return AtBase();
+        Require(Tribe.Count == 1 && Tribe[0].Role == CharacterRoleType.Worker, $"A new slot must give one worker, got {Tribe.Count}");
+        Require(DungeonMaster.Current.NextUnknown == MachineType.Press, "A new slot must not know any machine");
+        Require(ClosedDoors == 4, $"All 4 doors of the base must be closed, {ClosedDoors} are");
+        yield return Wait(1f);
+
+        string decals = Decals();
+        Require(decals.Length > 0, "The base has no decals");
+        CameraManager.Instance.TurnView(1);
+        yield return Wait(1f);
+        Require(Decals() == decals, "The decals of the base have changed with the view: " + string.Join(" | ", decals.Split('\n').Except(Decals().Split('\n')).Concat(Decals().Split('\n').Except(decals.Split('\n'))).Take(6)));
+        CameraManager.Instance.TurnView(-1);
+
+        yield return CheckFeedingSaved("at the base");
+        CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, Cardboard);
+
+        yield return CheckFirstRound();
+        yield return CheckFeedingSaved("in a round");
+        CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, Cardboard);
+        yield return CheckGatheringAndFeeding();
+        yield return CheckPurchases();
+        yield return CheckBuilding();
+        yield return CheckRoundSave();
+        yield return CheckFightAndWin();
+        yield return CheckSave();
+        yield return CheckFailedWrite();
+        Require(Decals() == decals, "The decals of the base have changed in the same slot");
+        yield return CheckDefeat();
+        yield return CheckDungeonUpgrades();
+        yield return CheckOldSlot();
+        yield return CheckTribeUpgrades();
+        yield return CheckUnknownRecords();
+        CheckFreeWorker();
+
+        // The player's button, not a plain reload: the old scene lives one frame more.
+        int lastSlot = PlayerPrefs.GetInt(LastSlotKey, 0);
+        RoundManager old = RoundManager.Instance;
+        old.RestartSlot();
+        PlayerPrefs.SetInt(LastSlotKey, lastSlot);
+        yield return null;
+        yield return null;
+        Require(RoundManager.Instance != old && RoundManager.Instance.enabled, "The new scene has no working round manager");
+        yield return Until(() => RoundManager.Instance.State == RoundManager.RoundState.AtBase, 30f, "the new game has not started");
+        yield return Wait(1f);
+        Require(Tribe.Count == 1 && Cardboard == 0 && BaseBuilding.All.Count == 0, "A new game must start from the beginning");
+        Require(Decals() != decals, "A new game must get its own base");
+    }
+
+    /// <summary>All decals with their places, the walls that are hidden from the current side too.</summary>
+    private static string Decals() => string.Join("\n", Object.FindObjectsByType<DecalProjector>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+        .Select(decal => $"{decal.material.name} {decal.transform.position:F2}").OrderBy(line => line, StringComparer.Ordinal));
+
+    // ===== Generator =====
+
+    private static void CheckLayouts()
+    {
+        var baseCells = new RectInt(-4, -4, 9, 9);
+        var bossDoors = new Dictionary<Vector2Int, int>();
+        for (int seed = 0; seed < 600; seed++)
+        {
+            int length = RoundLayout.MinLength + seed % (RoundLayout.MaxLength - RoundLayout.MinLength + 1);
+            var layout = RoundLayout.Generate(seed, baseCells, new Vector2Int(4, 0), Vector2Int.right, length, seed % 2 == 0 ? RoundPerks.Blueprint : RoundPerks.None);
+            Require(layout == null || layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Blueprint) == (seed % 2 == 0), $"Seed {seed}: a blueprint room is needed only while there is something to find");
+            Require(layout != null, $"No layout for seed {seed}, length {length}");
+            Require(layout.Path.Count == length, $"Seed {seed}: the way to the boss is {layout.Path.Count} cells instead of {length}");
+            Require(layout.Rooms.Count(room => room.Kind == RoundLayout.RoomKind.Boss) == 1, $"Seed {seed}: there must be one boss room");
+            Require(layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Enemies) && layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Resources),
+                $"Seed {seed}: enemy and resource rooms are required");
+            Require(layout.DeadEnds.Count > 0, $"Seed {seed}: no dead ends");
+            var ambushes = layout.Ambushes.Select(cell => layout.Path.IndexOf(cell)).ToList();
+            Require(ambushes.All(place => place >= 24 && place < length - 8) && (length < 40 || ambushes.Count > 0), $"Seed {seed}: ambushes on the cells {string.Join(", ", ambushes)} of {length}");
+            var bossDoor = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Outward;
+            bossDoors[bossDoor] = bossDoors.TryGetValue(bossDoor, out int times) ? times + 1 : 1;
+
+            var taken = new HashSet<Vector2Int>(layout.Corridor);
+            Require(taken.Count == layout.Corridor.Count, $"Seed {seed}: the corridor crosses itself");
+            foreach (var cell in layout.Rooms.SelectMany(room => room.AllCells)) Require(taken.Add(cell), $"Seed {seed}: two parts of the round share the cell {cell}");
+            Require(!taken.Any(baseCells.Contains), $"Seed {seed}: the round goes through the base");
+        }
+        Debug.Log("[RoundPlayCheck] sides of the boss door: " + string.Join(", ", bossDoors.Select(side => $"{side.Key} {side.Value}")));
+        Require(bossDoors.Count == 4, "The boss door must be possible on any side");
+    }
+
+    private static IEnumerator BuildRound(int distance, CorridorSide side)
+    {
+        var rounds = RoundManager.Instance;
+        yield return Until(() => rounds.State == RoundManager.RoundState.AtBase, 10f, "the last round was not closed");
+
+        // The player's way: the slider, the exit and the button of the round window.
+        var window = Object.FindFirstObjectByType<RoundWindow>();
+        window.GetComponentInChildren<Slider>().value = distance;
+        window.GetComponentsInChildren<Toggle>()[(int)side].isOn = true;
+        window.GetComponentsInChildren<Button>().First(button => button.name == "Start").onClick.Invoke();
+        Require(rounds.State == RoundManager.RoundState.Building && rounds.Distance == distance && Generator.SelectedCorridorSide == side, $"Round {distance} {side} was not started");
+        yield return Until(() => rounds.State == RoundManager.RoundState.Running, 60f, $"round {distance} {side} was not built");
+        yield return Wait(1f);
+
+        // Every room must be reachable, doorways included.
+        var path = new NavMeshPath();
+        foreach (var room in Generator.Layout.Rooms)
+        {
+            Vector3 center = Generator.CellToWorld(room.Center);
+            Require(NavMesh.SamplePosition(center, out var end, 4f, NavMesh.AllAreas) && NavMesh.SamplePosition(Tribe[0].transform.position, out var start, 3f, NavMesh.AllAreas)
+                && NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete, $"{room.Kind} room has no way to the base");
+        }
+
+        int expected = Generator.Layout.Rooms.Count(room => room.IsGuarded) * RoundManager.EnemiesPerRoom(distance)
+            + Generator.Layout.Ambushes.Count * Mathf.Max(1, RoundManager.EnemiesPerRoom(distance) - 1) + 1;
+        Require(rounds.Boss != null && rounds.EnemiesLeft == expected, $"{rounds.EnemiesLeft} enemies instead of {expected}");
+        Require(!rounds.Boss.gameObject.activeSelf, "The boss must sleep in the fog");
+        Posts.Clear();
+        foreach (Health enemy in AllEnemies) Posts.Add(enemy, enemy.transform.position);
+    }
+
+    /// <summary>Where the enemies of the last round stood in the beginning.</summary>
+    private static readonly Dictionary<Health, Vector3> Posts = new Dictionary<Health, Vector3>();
+
+    private static IEnumerable<Health> AllEnemies => Object.FindObjectsByType<SquadOrderRunner>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+        .Where(unit => unit.gameObject.layer == SquadOrderRunner.HostileLayer).Select(unit => unit.GetComponent<Health>()).Where(health => health.CurrentHealth > 0);
+
+    private static int ClosedDoors => Object.FindObjectsByType<BaseDoor>(FindObjectsSortMode.None).Count(door => !door.IsOpening);
+
+    /// <summary>The whole round is visible, everybody wakes up.</summary>
+    private static void OpenFog() => FogOfWar.Current.Look(Generator.Layout.Path[0], 10000);
+
+    private static List<Health> Enemies() => Object.FindObjectsByType<SquadOrderRunner>(FindObjectsSortMode.None)
+        .Where(unit => unit.gameObject.layer == SquadOrderRunner.HostileLayer).Select(unit => unit.GetComponent<Health>()).Where(health => health.CurrentHealth > 0).ToList();
+
+    // ===== Economy =====
+
+    // ===== Fog, doors, the blueprint =====
+
+    private static IEnumerator CheckFirstRound()
+    {
+        FogOfWar fog = FogOfWar.Current;
+        int baseCells = fog.OpenCells;
+        yield return BuildRound(RoundLayout.MinLength, CorridorSide.East);
+        Require(ClosedDoors == 3, "Only the chosen door opens");
+        Require(fog.OpenCells < baseCells + 12, $"{fog.OpenCells - baseCells} cells of the round are visible from the start");
+
+        // A scout goes into the fog by itself and opens it.
+        RoundLayout.Room room = Generator.Layout.Rooms.First(r => r.Kind == RoundLayout.RoomKind.Blueprint);
+        Require(Object.FindFirstObjectByType<RoundFind>() == null, "The blueprint must sleep in the fog");
+        int open = fog.OpenCells;
+        var worker = Tribe[0].GetComponent<SquadOrderRunner>();
+        Require(worker.TryExplore() && worker.Current == SquadOrderRunner.Order.Explore, "The worker has refused to explore");
+        yield return Until(() => fog.OpenCells > open + 6, 60f, () => "nobody explores: " + Describe(Tribe));
+        // The first finds are near, the boss stays in the fog: the round is saved half open.
+        fog.Look(Generator.Layout.Path[0], RoundLayout.MinLength - 2);
+        foreach (var enemy in Enemies()) enemy.GetComponent<SquadOrderRunner>().enabled = false;
+        yield return Wait(1f);
+        foreach (var node in Object.FindObjectsByType<ResourceNode>(FindObjectsSortMode.None))
+            Require(node.GetComponentInChildren<SpriteRenderer>().isVisible || node.CanBeGathered, "A resource has no picture");
+
+        // The blueprint is taken by coming close, the message offers the machine.
+        var find = Object.FindObjectsByType<RoundFind>(FindObjectsSortMode.None).First(f => f.Type == RoundFind.Kind.Blueprint);
+        Require(fog.CellOf(find.transform.position) == room.Center, "The blueprint is not in its room");
+        Require(worker.TryGoToFind(), "Nobody goes to the find");
+        find = Object.FindObjectsByType<RoundFind>(FindObjectsSortMode.None).First(f => f.Type == RoundFind.Kind.Blueprint);
+        Require(worker.TryMove(find.transform.position), "The blueprint cannot be reached");
+        yield return Until(() => DungeonMaster.IsKnown(MachineType.Press), 90f, () => "the blueprint was not taken: " + Describe(Tribe));
+        var messages = Object.FindFirstObjectByType<MessageBox>(FindObjectsInactive.Include);
+        Require(messages.IsOpen && messages.Current.Text.Contains(Loc.T("Пресс")), "There is no message about the blueprint");
+        while (messages.IsOpen) messages.Answer(false);
+        Require(DungeonMaster.Current.NextUnknown == MachineType.Grinder, "One blueprint teaches one machine");
+        Debug.Log($"[RoundPlayCheck] doors, fog and the blueprint work, {fog.OpenCells} cells are open");
+    }
+
+    private static IEnumerator CheckGatheringAndFeeding()
+    {
+        foreach (var role in new[] { CharacterRoleType.Worker, CharacterRoleType.Warrior }) CharacterSpawner.Instance.SpawnCharacter(role);
+        yield return Wait(0.5f);
+        foreach (var enemy in Enemies()) enemy.GetComponent<SquadOrderRunner>().enabled = false; // only the work is checked here
+
+        Vector3 room = Generator.CellToWorld(Generator.Layout.Rooms.First(r => r.Kind == RoundLayout.RoomKind.Resources).Center);
+        var node = Object.FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).OrderBy(n => Vector3.Distance(n.transform.position, room)).First();
+        var workers = Tribe.Where(unit => unit.Role == CharacterRoleType.Worker).ToList();
+        Require(!Tribe.First(unit => unit.Role == CharacterRoleType.Warrior).GetComponent<SquadOrderRunner>().TryGather(node), "A warrior must not gather");
+        foreach (var worker in workers) Require(worker.GetComponent<SquadOrderRunner>().TryGather(node), "A worker has refused to gather");
+
+        yield return Until(() => workers.All(worker => worker.Gatherer.Cargo > 0), 60f, () => "nobody gathers: " + Describe(workers));
+        yield return Until(() => Cardboard >= 40, 90f, () => $"the dungeon master got only {Cardboard}: " + Describe(workers));
+        yield return Until(() => workers.All(worker => worker.Gatherer.HasActiveTask), 60f, () => "workers must go back to work after unloading: " + Describe(workers));
+        Require(node.TryGatherCycle(1, out int taken) && taken == 1, $"{taken} units for a worker with one free place");
+        Debug.Log($"[RoundPlayCheck] gathering works, cardboard {Cardboard}");
+    }
+
+    private static IEnumerator CheckPurchases()
+    {
+        var master = DungeonMaster.Current;
+        foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 1000);
+        Require(!master.TryBuildMachine(MachineType.Grinder, FreeCell(2)), "An unknown machine must not be built");
+        master.Learn(MachineType.Grinder);
+        Price price = master.MachinePrice(MachineType.Grinder);
+        int before = Cardboard;
+        var warrior = Tribe.First(unit => unit.Role == CharacterRoleType.Warrior).GetComponent<SquadOrderRunner>();
+        int damage = warrior.Damage;
+        Require(!master.TryBuildMachine(MachineType.Grinder, BaseGrid.Size / 2) && Cardboard == before, "A machine must not stand on the dungeon master");
+        Require(master.TryBuildMachine(MachineType.Grinder, FreeCell(2)) && Cardboard == before - price.Cardboard, "The grinder was not built for its price");
+        Require(warrior.Damage > damage, "The grinder must raise the damage of the living tribe");
+        Require(master.MachinePrice(MachineType.Grinder).Cardboard > price.Cardboard && master.MachinePrice(MachineType.Grinder).Iron > 0, "The next level must cost more");
+        for (int level = 1; level < master.MaxMachineLevel; level++) Require(master.TryUpgradeMachine(MachineType.Grinder), $"Level {level + 1} was not bought");
+        Require(!master.TryUpgradeMachine(MachineType.Grinder), "A machine must not grow above the last level");
+
+        int count = Tribe.Count;
+        foreach (var role in new[] { CharacterRoleType.Scout, CharacterRoleType.Scientist, CharacterRoleType.Warrior, CharacterRoleType.Warrior })
+        {
+            before = Cardboard;
+            int cardboard = master.TribesmanPrice(role);
+            Require(cardboard > 0 && master.TryMakeTribesman(role) && Cardboard == before - cardboard, $"{role} was not made for its price");
+        }
+        Require(Tribe.Count == count + 4, "New tribesmen are not registered");
+
+        // The cargo of a recycled worker is not lost.
+        Require(master.TryMakeTribesman(CharacterRoleType.Worker), "The worker to recycle was not made");
+        yield return Wait(0.2f);
+        CharacterRoleProfile loaded = Tribe.Last();
+        int circuits = CollectedResourcesManager.Instance.GetAmount(ResourceType.Circuits);
+        loaded.Gatherer.SetCargo(ResourceType.Circuits, 2);
+        Require(master.TryRecycle(loaded) && CollectedResourcesManager.Instance.GetAmount(ResourceType.Circuits) == circuits + 2, "The cargo of a recycled worker is lost");
+        Require(Tribe.Select(unit => unit.GetComponent<SquadOrderRunner>().Damage).Distinct().Count() >= 4, "Damage must depend on the role");
+        CharacterRoleProfile old = Tribe.Last();
+        before = Cardboard;
+        old.CustomName = "Коробок";
+        Require(old.DisplayName == "Коробок" && master.TryRecycle(old) && !Tribe.Contains(old) && Cardboard == before + DungeonMaster.RecyclePrice(old.Role), "A tribesman was not recycled for half of the price");
+        yield return Wait(1f);
+    }
+
+    /// <summary>Places things as the player does: the window, the ghost, the click.</summary>
+    private static IEnumerator CheckBuilding()
+    {
+        var master = DungeonMaster.Current;
+        var builder = CameraManager.Instance.GetComponent<GameModes.BuilderMode>();
+        int before = Cardboard;
+        builder.Begin(master.PlanOf(MachineType.Press));
+        yield return null;
+        Require(builder.IsPlacing && CameraManager.Instance.IsFreeCameraActive, "The placing mode has not started");
+        builder.Cell = new Vector2Int(-1, 0);
+        Require(!builder.TryPlace() && builder.IsPlacing, "A machine must not stand outside of the base");
+        builder.Cancel();
+        yield return null;
+        Require(!builder.enabled && Cardboard == before && master.GetMachine(MachineType.Press) == null, "A cancelled purchase must cost nothing");
+
+        builder.Begin(master.PlanOf(MachineType.Press));
+        Vector2Int cell = FreeCell(2);
+        yield return null;
+        builder.Cell = cell;
+        Require(builder.TryPlace() && master.GetMachine(MachineType.Press).Cell == cell && Cardboard < before, "The press was not placed");
+        Require(BaseGrid.Check(cell, 1) == BaseGrid.Place.Taken, "The place under the machine is still free");
+        Vector2Int moved = FreeCell(2);
+        master.GetMachine(MachineType.Press).MoveTo(moved);
+        Require(BaseGrid.Check(cell, 2) == BaseGrid.Place.Free && SaveSlot.Current.MachineCells[(int)MachineType.Press] == moved, "The press was not moved");
+
+        foreach (Decor.Item item in Decor.Current.Items) Require(Decor.Current.TryBuild(item, FreeCell(item.Prefab.Size)), $"{item.Title} was not placed");
+        BaseBuilding thing = BaseBuilding.All.Last();
+        before = Cardboard;
+        Price refund = Decor.Current.RefundOf(thing);
+        Decor.Current.Remove(thing);
+        Require(Cardboard == before + refund.Cardboard && SaveSlot.Current.Decor.Count == Decor.Current.Items.Length - 1, "The decor was not removed for half of the price");
+        CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, Cardboard);
+        Require(!master.TryMakeTribesman(CharacterRoleType.Worker), "A tribesman must not be made without cardboard");
+        yield return Wait(1f);
+        Debug.Log($"[RoundPlayCheck] placing works, {BaseBuilding.All.Count} things at the base");
+    }
+
+    private static Vector2Int FreeCell(int size)
+    {
+        for (int y = 0; y < BaseGrid.Size.y; y++)
+            for (int x = 0; x < BaseGrid.Size.x; x++)
+                if (BaseGrid.Check(new Vector2Int(x, y), size) == BaseGrid.Place.Free) return new Vector2Int(x, y);
+        throw new InvalidOperationException("No free place at the base");
+    }
+
+    /// <summary>What stands at the base and where.</summary>
+    private static string Things() => string.Join(", ", BaseBuilding.All.Select(thing => $"{thing.Title} {thing.Cell}").OrderBy(line => line, StringComparer.Ordinal));
+
+    // ===== Fights =====
+
+    private static IEnumerator CheckFightAndWin()
+    {
+        var rounds = RoundManager.Instance;
+        foreach (var unit in Object.FindObjectsByType<SquadOrderRunner>(FindObjectsSortMode.None)) unit.enabled = true;
+
+        OpenFog();
+        // Enemies attack by themselves, tribesmen answer by themselves.
+        var warriors = Tribe.Where(unit => unit.Role != CharacterRoleType.Worker).Select(unit => unit.GetComponent<SquadOrderRunner>()).ToList();
+        var guard = Enemies().FirstOrDefault(enemy => enemy != rounds.Boss);
+        if (guard != null) // a short round may have only one, it was killed before saving
+        {
+            float full = guard.MaximumHealth;
+            foreach (var warrior in warriors) Require(warrior.TryMove(guard.transform.position), "A warrior cannot go to the enemy room");
+            yield return Until(() => guard.CurrentHealth < full, 60f, () => "nobody fights: " + Describe(Tribe));
+            yield return Until(() => guard.CurrentHealth <= 0, 40f, () => $"the enemy still has {guard.CurrentHealth} health: " + Describe(Tribe));
+        }
+
+        var boss = rounds.Boss;
+        boss.SetHealth(boss.MaximumHealth);
+        int reward = Cardboard + rounds.Reward.Cardboard;
+        int won = SaveSlot.Current.RoundsWon;
+        foreach (var warrior in warriors.Where(unit => unit.isActiveAndEnabled)) Require(warrior.TryAttack(boss), "A warrior has refused to attack the boss");
+        float bossDamage = 0f;
+        yield return Until(() =>
+        {
+            bossDamage = Mathf.Max(bossDamage, Tribe.Max(unit => unit.Character.CharacterHealth.MaximumHealth - unit.Character.CharacterHealth.CurrentHealth));
+            return rounds.BossIsDead;
+        }, 120f, () => $"the boss has {boss.CurrentHealth} of {boss.MaximumHealth}: " + Describe(Tribe));
+        Require(bossDamage > 0f, "The boss has not hurt anyone");
+        Require(Cardboard >= reward && SaveSlot.Current.RoundsWon == won + 1, "No reward for the boss");
+
+        // The boss stays dead after loading, the reward comes only once.
+        rounds.SaveProgress();
+        int cardboard = Cardboard;
+        string counters = Counters(SaveSlot.Current);
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene(RoundManager.RoundState.Running);
+        yield return Wait(1f);
+        rounds = RoundManager.Instance;
+        Require(rounds.BossIsDead && !rounds.Boss && Cardboard == cardboard && Counters(SaveSlot.Current) == counters, $"The dead boss after loading: {cardboard} cardboard and '{counters}' became {Cardboard} and '{Counters(SaveSlot.Current)}'");
+
+        rounds.ReturnToBase();
+        Require(rounds.State == RoundManager.RoundState.Returning, "The tribe does not return");
+
+        // A worker without an order, the last to come home and with cargo: the round must call it again and keep the cargo.
+        CharacterRoleProfile late = Tribe.First(unit => unit.Role == CharacterRoleType.Worker);
+        var lateRunner = late.GetComponent<SquadOrderRunner>();
+        lateRunner.enabled = false;
+        var body = late.GetComponent<CharacterController>();
+        body.enabled = false;
+        late.transform.position = Generator.CellToWorld(Generator.Layout.Path[2]) + Vector3.up * late.transform.position.y;
+        body.enabled = true;
+        yield return Until(() => rounds.TribeAtBase == Tribe.Count - 1, 90f, () => "the others have not come home: " + Describe(Tribe));
+        int circuits = InStock(Stored(), ResourceType.Circuits) + 3;
+        late.Gatherer.SetCargo(ResourceType.Circuits, 3);
+        lateRunner.enabled = true;
+
+        yield return Until(() => rounds.State == RoundManager.RoundState.AtBase, 30f, () => "the tribe has not come home: " + Describe(Tribe));
+        Require(late.Gatherer.Cargo == 0 && InStock(Stored(), ResourceType.Circuits) == circuits, $"The cargo of the last worker is not in the slot: {InStock(Stored(), ResourceType.Circuits)} circuits instead of {circuits}");
+        Require(Generator.RoundRoot == null && Enemies().Count == 0, "The closed round is still there");
+        Require(Tribe.All(unit => unit.Character.CharacterHealth.CurrentHealth >= unit.Character.CharacterHealth.MaximumHealth), "The wounded have not recovered at home: " + Describe(Tribe));
+        Debug.Log($"[RoundPlayCheck] the boss is dead, {Tribe.Count} tribesmen are home");
+    }
+
+    // ===== Save =====
+
+    private static SaveSlot.StoredRound _lastRound;
+
+    /// <summary>What is left in the nodes and where they lie.</summary>
+    private static string Nodes() => string.Join(", ", Object.FindObjectsByType<ResourceNode>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+        .Select(node => $"{node.Type} {node.CurrentAmount} {node.transform.position:F1}").OrderBy(line => line, StringComparer.Ordinal));
+
+    private static string Counters(SaveSlot slot) =>
+        $"{slot.RoundsStarted} rounds, {slot.RoundsWon} won, {slot.RoomsExplored} rooms, {slot.EnemiesKilled} enemies, {slot.UnitsLost} lost";
+
+    /// <summary>The game is closed in the middle of the round and goes on from the same place.</summary>
+    private static IEnumerator CheckRoundSave()
+    {
+        var rounds = RoundManager.Instance;
+        FogOfWar fog = FogOfWar.Current;
+        List<Vector2Int> path = Generator.Layout.Path;
+        for (int i = 0; i < Tribe.Count; i++) Tribe[i].GetComponent<SquadOrderRunner>().TryMove(Generator.CellToWorld(path[2 + i % 5 * 2]));
+        yield return Wait(4f);
+
+        int killed = SaveSlot.Current.EnemiesKilled;
+        Health victim = AllEnemies.OrderByDescending(enemy => enemy.gameObject.activeSelf).First(enemy => enemy != rounds.Boss);
+        victim.gameObject.SetActive(true); // all others may still sleep in the fog
+        victim.Kill();
+        Require(SaveSlot.Current.EnemiesKilled == killed + 1, "The death of an enemy is not counted");
+        yield return InFile(slot => slot.EnemiesKilled == killed + 1 && slot.Round.Killed.Count == Posts.Count - rounds.EnemiesLeft, "The death of an enemy was not saved");
+        Tribe[1].Character.CharacterHealth.SetHealth(37f);
+        int carrier = Tribe.FindIndex(unit => unit.Role == CharacterRoleType.Worker);
+        Tribe[carrier].Gatherer.SetCargo(ResourceType.Metal, 3);
+        // The plan depends on it: without the stored flag a round with everything known has no room for the blueprint.
+        SaveSlot.Current.Blueprints.Add(MachineType.Laminator);
+        rounds.ReturnToBase();
+        rounds.SaveProgress();
+
+        SaveSlot saved = SaveSlot.Current;
+        _lastRound = saved.Round;
+        string counters = Counters(saved), nodes = Nodes();
+        Require(saved.RoundsStarted == 1 && saved.RoomsExplored == Generator.Layout.Rooms.Count(room => fog.IsOpen(room.Center)) && saved.PlayTime > 1f, $"Wrong counters: {counters}, {saved.PlayTime} s");
+        Require(saved.Round.Taken.Count > 0 && saved.Round.Open.Count == fog.OpenCells && !rounds.Boss.gameObject.activeSelf, "The round must be half open, with the blueprint taken");
+        Require(Object.FindObjectsByType<ResourceNode>(FindObjectsInactive.Include, FindObjectsSortMode.None).Any(node => node.CurrentAmount < node.StartingAmount), "Nothing was gathered before saving");
+        var cells = path.ToList();
+        var posts = Posts.Where(post => post.Key && post.Key.CurrentHealth > 0).Select(post => post.Value).ToList();
+        var places = Tribe.Select(unit => unit.transform.position).ToList();
+        var healths = Tribe.Select(unit => unit.Character.CharacterHealth.CurrentHealth).ToList();
+        var roles = Tribe.Select(unit => unit.Role).ToList();
+        int cardboard = Cardboard;
+
+        SaveSlot.Open(CheckSlot, false); // read back from the file
+        yield return ReloadScene(RoundManager.RoundState.Returning);
+        rounds = RoundManager.Instance;
+        fog = FogOfWar.Current;
+        Require(Tribe.Select(unit => unit.Role).SequenceEqual(roles), "The tribe of the round differs from the saved one: " + Describe(Tribe));
+        for (int i = 0; i < Tribe.Count; i++)
+        {
+            float away = Flat(Tribe[i].transform.position - places[i]);
+            Require(away < 1.5f, $"{roles[i]} appeared {away:0.0} m away from its place {places[i]}: " + Describe(Tribe));
+            Require(Mathf.Approximately(Tribe[i].Character.CharacterHealth.CurrentHealth, healths[i]), $"{roles[i]} had {healths[i]} health: " + Describe(Tribe));
+        }
+        Require(Tribe[carrier].Gatherer.Cargo == 3 && Tribe[carrier].Gatherer.CargoType == ResourceType.Metal, $"The worker carried 3 iron, now {Tribe[carrier].Gatherer.Cargo} {Tribe[carrier].Gatherer.CargoType}");
+        Require(Generator.Layout.Path.SequenceEqual(cells), "The plan of the loaded round is different");
+        // A step of a unit in the frame of loading may open a few cells more.
+        Require(_lastRound.Open.All(fog.IsOpen) && fog.OpenCells <= _lastRound.Open.Count + 10, $"{_lastRound.Open.Count} cells were open, now {fog.OpenCells}");
+        Require(!rounds.Boss.gameObject.activeSelf && !rounds.BossIsDead, "The boss must still sleep in the fog");
+        var enemies = AllEnemies.Select(enemy => enemy.transform.position).ToList();
+        Require(enemies.Count == posts.Count && rounds.EnemiesLeft == posts.Count, $"{enemies.Count} enemies instead of {posts.Count}");
+        foreach (Vector3 post in posts) Require(enemies.Any(enemy => Flat(enemy - post) < 1f), $"Nobody stands at {post} after loading");
+        Require(!Object.FindObjectsByType<RoundFind>(FindObjectsInactive.Include, FindObjectsSortMode.None).Any(find => find.Type == RoundFind.Kind.Blueprint), "The blueprint lies there again");
+        Require(Nodes() == nodes, $"The resources were '{nodes}', now '{Nodes()}'");
+        yield return Wait(1f);
+        Require(Cardboard == cardboard && ClosedDoors == 3, $"{Cardboard} cardboard instead of {cardboard}, {ClosedDoors} doors are closed");
+        Require(Counters(SaveSlot.Current) == counters, $"The counters were '{counters}', after loading '{Counters(SaveSlot.Current)}'");
+        Require(Tribe.Any(unit => unit.GetComponent<SquadOrderRunner>().Current == SquadOrderRunner.Order.Return), "The tribe does not go home after loading: " + Describe(Tribe));
+        // The order came before the engine has started on the new units, that must not cut their way.
+        foreach (var way in Tribe.Select(unit => unit.Character.FindAbility<CharacterPathfinder3D>()))
+            Require(!way.TargetPositionSet || way.Waypoints.Length >= way.AgentPath.corners.Length, $"The way home of {way.name} has {way.AgentPath.corners.Length} corners, the list holds {way.Waypoints.Length}");
+
+        SaveSlot.Current.Blueprints.Remove(MachineType.Laminator);
+        rounds.ContinueRound();
+        Debug.Log($"[RoundPlayCheck] the round goes on after loading: {counters}, {enemies.Count} enemies, {fog.OpenCells} open cells");
+    }
+
+    private static float Flat(Vector3 offset) => Vector3.ProjectOnPlane(offset, Vector3.up).magnitude;
+
+    private static IEnumerator CheckSave()
+    {
+        var roles = Tribe.Select(unit => unit.Role).OrderBy(role => role).ToList();
+        int cardboard = Cardboard, level = DungeonMaster.MachineLevel(MachineType.Grinder);
+        string things = Things();
+        Tribe[0].CustomName = "Коробок";
+        RoundManager.Instance.SaveProgress();
+        Require(SaveSlot.Current.Round.Distance == 0, "A closed round is still in the slot");
+        // A round of another version of the generator: only the round is lost.
+        _lastRound.Plan++;
+        SaveSlot.Current.Round = _lastRound;
+        SaveSlot.Current.Save();
+        SaveSlot.Open(CheckSlot, false); // read back from the file
+        yield return ReloadScene();
+        Require(SaveSlot.Current.Round.Distance == 0 && Generator.RoundRoot == null && ClosedDoors == 4 && !AllEnemies.Any(), "A round that cannot be built again was not closed");
+        Require(RoundManager.Instance.TribeAtBase == Tribe.Count, "The tribe of a closed round must be at the base: " + Describe(Tribe));
+        Require(Tribe.Select(unit => unit.Role).OrderBy(role => role).SequenceEqual(roles), "The saved tribe differs from the loaded one");
+        Require(Cardboard == cardboard && DungeonMaster.MachineLevel(MachineType.Grinder) == level, "Resources or machines were not saved");
+        Require(Things() == things && things.Length > 0, $"The base was '{things}', after loading it is '{Things()}'");
+        Require(Tribe.Any(unit => unit.CustomName == "Коробок") && DungeonMaster.Current.NextUnknown == MachineType.Laminator, "Names or blueprints were not saved");
+        Debug.Log($"[RoundPlayCheck] the slot is restored: {Tribe.Count} tribesmen, {Cardboard} cardboard");
+    }
+
+    /// <summary>Another program holds the file: the player stays in this game, and it is written as soon as the file is free.</summary>
+    private static IEnumerator CheckFailedWrite()
+    {
+        var rounds = RoundManager.Instance;
+        int amount = Cardboard + 7;
+        CollectedResourcesManager.Instance.AddResource(DungeonMaster.Currency, 7);
+        using (File.Open(SlotFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Require(!rounds.SwitchSlot(CheckSlot - 1) && SaveSlot.CurrentIndex == CheckSlot && rounds.enabled, "The slot was left though its game is not on the disk");
+        ExpectError();
+        Require(InStock(Stored(), DungeonMaster.Currency) != amount, "The locked file was written");
+        yield return InFile(slot => InStock(slot, DungeonMaster.Currency) == amount, "A failed write was not repeated");
+        Require(SaveSlot.Flush(), "The slot still counts as not written");
+    }
+
+    /// <summary>A file of the first version: no blueprints, cells, names, counters or rounds.</summary>
+    private static IEnumerator CheckOldSlot()
+    {
+        SaveSlot.Flush(); // a save on its way must not replace the file written here
+        File.WriteAllText(SlotFile,
+            "{\"BaseSeed\":12345,\"RoundsWon\":2,\"LongestWin\":40,\"Resources\":[{\"Type\":" + (int)DungeonMaster.Currency + ",\"Amount\":70}],\"Machines\":[1,2],\"Squad\":["
+            + (int)CharacterRoleType.Worker + "," + (int)CharacterRoleType.Warrior + "]}");
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene();
+        Require(Tribe.Select(unit => unit.Role).SequenceEqual(new[] { CharacterRoleType.Worker, CharacterRoleType.Warrior }) && Cardboard == 70, "The tribe or the resources of an old slot were not read");
+        Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.MachineLevel(MachineType.Grinder) == 2 && DungeonMaster.Current.NextUnknown == MachineType.Laminator, "The machines of an old slot were not read");
+        Require(SaveSlot.Current.RoundsWon == 2 && SaveSlot.Current.LongestWin == 40 && SaveSlot.Current.RoundsStarted == 0 && SaveSlot.Current.Round.Distance == 0, "The counters of an old slot were not read");
+    }
+
+    // ===== Upgrades of the dungeon =====
+
+    /// <summary>Plans of 30 seeds before the perks: 20, 30, 60, 100 and 150 cells, each without and with a blueprint. Unfinished rounds of old slots depend on them.</summary>
+    private static readonly uint[] OldPlans = { 19149204, 955413457, 269957629, 4060402285, 3420744218, 2461291305, 2544359346, 4191886205, 3259817089, 3610360613 };
+
+    /// <summary>A number that changes with every detail of the plan.</summary>
+    private static uint PrintOf(RoundLayout layout)
+    {
+        uint print = 2166136261;
+        void Add(params int[] values) { foreach (int value in values) print = (print ^ (uint)value) * 16777619; }
+        void AddCells(int part, List<Vector2Int> cells)
+        {
+            if (part > 0) Add(part);
+            foreach (Vector2Int cell in cells) Add(cell.x, cell.y);
+        }
+
+        AddCells(0, layout.Path);
+        AddCells(1001, layout.Corridor);
+        AddCells(1002, layout.DeadEnds);
+        AddCells(1003, layout.Ambushes);
+        Add(1004);
+        foreach (var room in layout.Rooms)
+            Add((int)room.Kind, (int)room.Resource, room.Cells.xMin, room.Cells.yMin, room.Cells.width, room.Cells.height, room.Door.x, room.Door.y, room.Outward.x, room.Outward.y, room.Depth);
+        Add(1005);
+        foreach (var lamp in layout.Lamps) Add(lamp.Cell.x, lamp.Cell.y, lamp.Wall.x, lamp.Wall.y, lamp.Depth, lamp.IsAtBoss ? 1 : 0, lamp.IsFaulty ? 1 : 0);
+        return print;
+    }
+
+    private static int Count(RoundLayout layout, RoundLayout.RoomKind kind) => layout.Rooms.Count(room => room.Kind == kind);
+
+    private static bool HasIron(RoundLayout layout) => layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Resources && room.Resource == ResourceType.Metal);
+
+    private static void CheckPerksOfPlan()
+    {
+        const RoundPerks All = RoundPerks.Blueprint | RoundPerks.IronVein | RoundPerks.ExtraStorage | RoundPerks.Captive | RoundPerks.QuietHalls;
+        int[] lengths = { 20, 30, 60, 100, 150 };
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            uint plainPrint = 0, blueprintPrint = 0;
+            for (int seed = 0; seed < 30; seed++)
+            {
+                string where = $"Seed {seed}, length {lengths[i]}";
+                RoundLayout Plan(RoundPerks perks)
+                {
+                    var plan = RoundLayout.Generate(seed, new RectInt(-4, -4, 9, 9), new Vector2Int(4, 0), Vector2Int.right, lengths[i], perks);
+                    Require(plan != null, $"{where}: no plan with {perks}");
+                    return plan;
+                }
+
+                RoundLayout plain = Plan(RoundPerks.None), storage = Plan(RoundPerks.ExtraStorage), captive = Plan(RoundPerks.Captive), iron = Plan(RoundPerks.IronVein), all = Plan(All);
+                plainPrint = plainPrint * 31 + PrintOf(plain);
+                blueprintPrint = blueprintPrint * 31 + PrintOf(Plan(RoundPerks.Blueprint));
+
+                Require(Plan(RoundPerks.QuietHalls).Ambushes.SequenceEqual(plain.Ambushes.Where((_, number) => number % 2 == 1)), $"{where}: quiet halls keep every second ambush");
+                Require(HasIron(iron) && (lengths[i] < 30 || PrintOf(iron) == PrintOf(plain)), $"{where}: one iron room is required, a long round has it already");
+                // Another path: the additional room had no place in the plan without it.
+                int storages = Count(plain, RoundLayout.RoomKind.Storage), captives = Count(plain, RoundLayout.RoomKind.Captive);
+                Require(Count(storage, RoundLayout.RoomKind.Storage) > 0 && (!storage.Path.SequenceEqual(plain.Path) || Count(storage, RoundLayout.RoomKind.Storage) == storages + 1), $"{where}: no additional storage");
+                Require(Count(captive, RoundLayout.RoomKind.Captive) > 0 && (!captive.Path.SequenceEqual(plain.Path) || Count(captive, RoundLayout.RoomKind.Captive) == Mathf.Max(1, captives)), $"{where}: a captive is added only when there is none");
+                Require(HasIron(all) && Count(all, RoundLayout.RoomKind.Storage) > 0 && Count(all, RoundLayout.RoomKind.Captive) > 0 && Count(all, RoundLayout.RoomKind.Blueprint) == 1 && all.Path.Count == lengths[i], $"{where}: all perks at once do not give everything");
+            }
+            Require(plainPrint == OldPlans[i * 2] && blueprintPrint == OldPlans[i * 2 + 1], $"Plans of {lengths[i]} cells have changed ({plainPrint}, {blueprintPrint}), unfinished rounds of the slots cannot be built again");
+        }
+    }
+
+    /// <summary>What the last action has added to the scholarship.</summary>
+    private static int Studied(Action action)
+    {
+        int before = SaveSlot.Current.Scholarship;
+        action();
+        return SaveSlot.Current.Scholarship - before;
+    }
+
+    private static void RequireStudies(int scientists, int useful)
+    {
+        Require(Tribe.Count(unit => unit.Role == CharacterRoleType.Scientist) == scientists, $"There must be {scientists} scientists: " + Describe(Tribe));
+        int room = Studied(() => Upgrades.Current.StudyRooms(1)), find = Studied(Upgrades.Current.StudyFind), boss = Studied(() => Upgrades.Current.StudyBoss(60));
+        Require(room == 5 * useful && find == 10 * useful && boss == 30 * useful, $"{scientists} scientists give {room} for a room, {find} for a find, {boss} for a boss 60 cells away");
+    }
+
+    private static void KillBoss(int cardboard, int scholarship)
+    {
+        var rounds = RoundManager.Instance;
+        int before = Cardboard;
+        rounds.Boss.gameObject.SetActive(true); // it sleeps in the fog
+        int studied = Studied(rounds.Boss.Kill);
+        Require(Cardboard == before + cardboard && studied == scholarship, $"The boss gave {Cardboard - before} cardboard instead of {cardboard} and {studied} scholarship instead of {scholarship}");
+        CloseMessages(new Price(cardboard).ToString());
+    }
+
+    private static void CloseMessages(string text)
+    {
+        var messages = Object.FindFirstObjectByType<MessageBox>(FindObjectsInactive.Include);
+        string seen = "";
+        for (; messages.IsOpen; messages.Answer(false)) seen += messages.Current.Text + "\n"; // older ones may wait before it
+        Require(seen.Contains(text), $"There is no message with '{text}': {seen}");
+    }
+
+    private static RoundFind FindOf(RoundFind.Kind kind) => Object.FindObjectsByType<RoundFind>(FindObjectsInactive.Include, FindObjectsSortMode.None).First(find => find.Type == kind);
+
+    /// <summary>Scholarship for what has really happened, a round that does not see upgrades learnt in the middle, and the next one with all of them.</summary>
+    private static IEnumerator CheckDungeonUpgrades()
+    {
+        CheckPerksOfPlan();
+        RequireStudies(0, 0);
+        for (int i = 0; i < 2; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
+        RequireStudies(2, 2);
+
+        yield return BuildRound(RoundLayout.MinLength, CorridorSide.East);
+        Require(Generator.Perks == RoundPerks.Blueprint, $"Nothing is learnt, but the round has {Generator.Perks}");
+        FogOfWar fog = FogOfWar.Current;
+        List<Vector2Int> path = Generator.Layout.Path;
+        int scholarship = SaveSlot.Current.Scholarship;
+        fog.Look(Generator.Layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Resources).Center, 0);
+        yield return Wait(0.2f);
+        Require(SaveSlot.Current.Scholarship == scholarship + 10, $"{SaveSlot.Current.Scholarship - scholarship} scholarship for one room and two scientists");
+        RoundFind blueprint = FindOf(RoundFind.Kind.Blueprint);
+        Require(Studied(() => blueprint.Click()) == 20 && Studied(() => blueprint.TryTake()) == 0, "A find gives scholarship once");
+        CloseMessages(Loc.T("Ламинатор"));
+
+        // Learnt in the middle of a round: the scout sees more at once, the dungeon waits for the next round.
+        CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scout, Generator.CellToWorld(path[0]));
+        yield return Wait(0.2f);
+        Require(fog.IsOpen(path[5]) && !fog.IsOpen(path[7]), "A scout must see 5 cells");
+        foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 5000);
+        SaveSlot.Current.Scholarship = 8140; // enough for the whole tree
+        foreach (var type in new[] { UpgradeType.DenseCardboard, UpgradeType.ScoutSight, UpgradeType.RichVeins, UpgradeType.IronVein, UpgradeType.ExtraStorage, UpgradeType.OldMap, UpgradeType.QuietHalls, UpgradeType.Captives, UpgradeType.RichBoss }) Learn(type);
+        yield return Wait(0.2f);
+        Require(fog.IsOpen(path[7]) && FogOfWar.SightOf(CharacterRoleType.Scout) == 7 && FogOfWar.SightOf(CharacterRoleType.Worker) == 3, "The scout must see 7 cells without a step");
+
+        // The same round in a slot from the time before the perks.
+        RoundManager.Instance.SaveProgress();
+        SaveSlot.Flush();
+        string file = File.ReadAllText(SlotFile);
+        Require(file.Contains("\"Perks\": 1,") && file.Contains("\"WithBlueprint\": false"), "The perks of the round are not in the slot");
+        File.WriteAllText(SlotFile, file.Replace("\"Perks\": 1,", "").Replace("\"WithBlueprint\": false", "\"WithBlueprint\": true"));
+        float bossHealth = RoundManager.Instance.Boss.MaximumHealth;
+        uint print = PrintOf(Generator.Layout);
+        string nodes = Nodes(), counters = Counters(SaveSlot.Current);
+        scholarship = SaveSlot.Current.Scholarship;
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene(RoundManager.RoundState.Running);
+        yield return Wait(0.5f);
+        Require(Generator.Perks == RoundPerks.Blueprint && PrintOf(Generator.Layout) == print && Nodes() == nodes && RoundManager.Instance.Boss.MaximumHealth == bossHealth, $"The round has changed after learning and loading: {Generator.Perks}, '{nodes}', now '{Nodes()}'");
+        Require(SaveSlot.Current.Scholarship == scholarship && Counters(SaveSlot.Current) == counters, $"Loading has given {SaveSlot.Current.Scholarship - scholarship} scholarship, '{counters}' became '{Counters(SaveSlot.Current)}'");
+        KillBoss(80, 20);
+        RoundManager.Instance.ReturnToBase();
+        yield return Until(() => RoundManager.Instance.State == RoundManager.RoundState.AtBase, 40f, () => "the tribe has not come home: " + Describe(Tribe));
+
+        for (int i = 0; i < 5; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
+        RequireStudies(7, 5);
+        var window = Object.FindFirstObjectByType<RoundWindow>();
+        window.GetComponentInChildren<Slider>().value = RoundLayout.MinLength;
+        string reward = Loc.F("За босса: {0}", new Price(160));
+        yield return Until(() => window.GetComponentsInChildren<TMPro.TMP_Text>().Any(text => text.text.Contains(reward)), 5f, "the window does not promise the doubled reward");
+
+        scholarship = SaveSlot.Current.Scholarship;
+        counters = Counters(SaveSlot.Current).Substring(1); // without the number of rounds
+        // A round with a room so near that the old map shows it: the game takes its seed from the same chance.
+        RectInt cells = Generator.BaseCells;
+        var door = new Vector2Int(cells.xMin, cells.yMin + cells.height / 2);
+        int chance = Enumerable.Range(0, 1000).First(i =>
+        {
+            UnityEngine.Random.InitState(i);
+            return RoundLayout.Generate(UnityEngine.Random.Range(int.MinValue, int.MaxValue), cells, door, Vector2Int.left, RoundLayout.MinLength, (RoundPerks)254).Rooms.Any(room => room.Depth < 8);
+        });
+        UnityEngine.Random.InitState(chance);
+        yield return BuildRound(RoundLayout.MinLength, CorridorSide.West);
+        fog = FogOfWar.Current;
+        path = Generator.Layout.Path;
+        Require(Generator.Perks == (RoundPerks)254, $"The next round has only {Generator.Perks}");
+        Require(HasIron(Generator.Layout) && Count(Generator.Layout, RoundLayout.RoomKind.Storage) > 0 && Count(Generator.Layout, RoundLayout.RoomKind.Captive) > 0, "The round has no iron, storage or captive");
+        Require(RoundManager.Instance.Boss.MaximumHealth == Mathf.Round(bossHealth * 1.3f), $"The boss has {RoundManager.Instance.Boss.MaximumHealth} health, before the upgrade {bossHealth}");
+        ResourceNode[] places = Object.FindObjectsByType<ResourceNode>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        Require(places.Length > 0 && places.All(node => node.CurrentAmount == Mathf.RoundToInt(node.StartingAmount * 1.25f)), "Every place must have 25 % more: " + Nodes());
+        Require(path.Take(8).All(fog.IsOpen) && !fog.IsOpen(path[8]), "The old map must open 8 cells from the door");
+        int mapped = Generator.Layout.Rooms.Count(room => fog.IsOpen(room.Center));
+        Require(mapped > 0 && SaveSlot.Current.Scholarship == scholarship && Counters(SaveSlot.Current).Substring(1) == counters, $"{mapped} rooms of the old map have given {SaveSlot.Current.Scholarship - scholarship} scholarship");
+
+        // What is left after some work is the same after loading, not a quarter more.
+        places[0].TryGather(5, out _);
+        RoundManager.Instance.SaveProgress();
+        nodes = Nodes();
+        print = PrintOf(Generator.Layout);
+        bossHealth = RoundManager.Instance.Boss.MaximumHealth;
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene(RoundManager.RoundState.Running);
+        yield return Wait(0.5f);
+        Require(Generator.Perks == (RoundPerks)254 && PrintOf(Generator.Layout) == print && Nodes() == nodes && RoundManager.Instance.Boss.MaximumHealth == bossHealth, $"The round with perks has changed after loading: '{nodes}', now '{Nodes()}'");
+        Require(SaveSlot.Current.Scholarship == scholarship, "Loading has given scholarship");
+
+        RoundFind captive = FindOf(RoundFind.Kind.Captive);
+        Require(Studied(() => captive.TryTake()) == 0 && !captive.IsTaken, "Guards of the captive are alive");
+        captive.IsGuarded = null;
+        Require(Studied(() => captive.TryTake()) == 50, "Five useful scientists of seven must study the captive");
+        CloseMessages(Loc.T("Из клетки вышел {0}: теперь он в вашем племени.").Split('{')[0]);
+        KillBoss(160, 50);
+        RoundManager.Instance.SaveProgress();
+        Debug.Log($"[RoundPlayCheck] upgrades of the dungeon work, the old map has shown {mapped} rooms");
+    }
+
+    // ===== Upgrades of the tribe and of the machines =====
+
+    /// <summary>What the game uses for this unit now.</summary>
+    private static string Stats(CharacterRoleProfile unit) => FormattableString.Invariant($"{unit.Role} {unit.Character.CharacterHealth.MaximumHealth:0.##} health, ")
+        + FormattableString.Invariant($"{unit.Character.FindAbility<CharacterMovement>().MovementSpeed:0.##}/{unit.Character.FindAbility<CharacterRun>().RunSpeed:0.##} m/s, {unit.GetComponent<SquadOrderRunner>().Damage} damage")
+        + (unit.Gatherer ? FormattableString.Invariant($", {unit.Gatherer.Capacity} cargo, x{unit.Gatherer.WorkSpeed:0.##}") : "");
+
+    private static void RequireStats(CharacterRoleProfile unit, string expected) => Require(Stats(unit) == expected, $"The stats are '{Stats(unit)}' instead of '{expected}'");
+
+    private static UpgradeTree.Node NodeOf(UpgradeType type) => Upgrades.Current.Tree.Nodes.First(node => node.Type == type);
+
+    /// <summary>Everything learning can take.</summary>
+    private static string Purse() => $"{string.Join("/", Price.Types.Select(CollectedResourcesManager.Instance.GetAmount))}, {Upgrades.Current.Points} points, learnt {string.Join(" ", SaveSlot.Current.Upgrades)}";
+
+    private static void Learn(UpgradeType type)
+    {
+        int cardboard = Cardboard, points = Upgrades.Current.Points;
+        UpgradeTree.Node node = NodeOf(type);
+        Require(Upgrades.Current.TryLearn(node) && Upgrades.Has(type), $"{type} was not learnt: {Purse()}");
+        Require(Cardboard == cardboard - node.Price.Cardboard && Upgrades.Current.Points == points - node.Points, $"{type} was not paid for: {Purse()}");
+    }
+
+    private static void RequireRefused(UpgradeType type, string reason)
+    {
+        string before = Purse();
+        Require(!Upgrades.Current.TryLearn(NodeOf(type)) && Purse() == before, $"{type} must be refused, {reason}: '{before}' became '{Purse()}'");
+    }
+
+    private static int ScholarshipForFind()
+    {
+        int before = SaveSlot.Current.Scholarship;
+        Upgrades.Current.StudyFind();
+        return SaveSlot.Current.Scholarship - before;
+    }
+
+    /// <summary>Goes on with the base of the old slot: a worker, a warrior, the press of level 1 and the grinder of level 2.</summary>
+    private static IEnumerator CheckTribeUpgrades()
+    {
+        var master = DungeonMaster.Current;
+        CharacterRoleProfile worker = Tribe[0], warrior = Tribe[1];
+        RequireStats(worker, "Worker 100 health, 6/16 m/s, 11 damage, 30 cargo, x1");
+        RequireStats(warrior, "Warrior 100 health, 6/16 m/s, 28 damage");
+        Require(ScholarshipForFind() == 0 && Upgrades.Current.Points == 0, "Nobody studies without scientists");
+        foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 5000);
+        Require(master.MaxMachineLevel == 3 && master.MachinePrice(MachineType.Press).Cardboard == 160, "Machines have changed without upgrades");
+        Require(!DungeonMaster.IsKnown(MachineType.Conveyor) && !master.TryBuildMachine(MachineType.Conveyor, FreeCell(2)) && !DungeonMaster.IsKnown(MachineType.Microscope), "Machines of the tree must wait for it");
+
+        var window = Object.FindFirstObjectByType<DungeonMasterWindow>(FindObjectsInactive.Include);
+        Object.FindFirstObjectByType<Desktop>().Open(window.GetComponent<DesktopWindow>());
+        var tabs = window.GetComponentInChildren<TabStrip>(true);
+        IEnumerator Listed(int tab, int count, string text)
+        {
+            tabs.Open(tab);
+            yield return null;
+            yield return null;
+            var rows = window.GetComponentsInChildren<ShopRow>();
+            Require(rows.Length == count && rows.Any(row => (row.Title.text + row.Details.text).Contains(text)), $"Tab {tab} must have {count} lines and '{text}': {string.Join(" | ", rows.Select(row => row.Title.text + " " + row.Details.text))}");
+        }
+        yield return Listed(0, 4, Loc.T("бьёт сильнее всех"));
+        yield return Listed(1, 2, Loc.F("+{0} % к урону племени", 40));
+
+        // Nothing is taken for a refused upgrade.
+        RequireRefused(UpgradeType.DenseCardboard, "there are no points");
+        SaveSlot.Current.Scholarship = 40;
+        RequireRefused(UpgradeType.StrongHands, "the one before is not learnt");
+        foreach (var type in Price.Types) CollectedResourcesManager.Instance.TrySpendResource(type, 5000);
+        CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, Cardboard);
+        RequireRefused(UpgradeType.DenseCardboard, "there is no cardboard");
+        foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 5000);
+
+        CharacterRoleProfile dying = CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Worker).GetComponent<CharacterRoleProfile>();
+        dying.Character.CharacterHealth.Kill();
+        worker.Character.CharacterHealth.SetHealth(50f);
+        Learn(UpgradeType.DenseCardboard);
+        yield return InFile(slot => slot.Upgrades.Contains(nameof(UpgradeType.DenseCardboard)), "The upgrade is not in the slot");
+        RequireStats(worker, "Worker 120 health, 6/16 m/s, 11 damage, 30 cargo, x1");
+        Require(worker.Character.CharacterHealth.CurrentHealth == 70f && dying.Character.CharacterHealth.CurrentHealth == 0f, "A wounded one gets the same health, a dying one gets nothing");
+        RequireRefused(UpgradeType.DenseCardboard, "it is already learnt");
+        yield return Until(() => Tribe.Count == 2, 20f, "the dead worker stays in the tribe");
+
+        SaveSlot.Current.Scholarship = 8140; // 37 levels, enough for the whole tree
+        Require(Upgrades.Current.Points == 36, $"{Upgrades.Current.Points} points instead of 36");
+        foreach (var type in new[] { UpgradeType.StrongHands, UpgradeType.QuickHands, UpgradeType.WarriorTraining, UpgradeType.ScoutSight, UpgradeType.LightSoles }) Learn(type);
+        RequireStats(worker, "Worker 120 health, 6.6/17.6 m/s, 11 damage, 40 cargo, x1.3");
+        RequireStats(warrior, "Warrior 120 health, 6.6/17.6 m/s, 34 damage");
+        yield return CheckHealing(worker, warrior, Listed);
+        yield return CheckMachineUpgrades(worker, warrior, Listed);
+
+        // Everything is the same after loading.
+        RoundManager.Instance.SaveProgress();
+        string stats = string.Join("; ", Tribe.Select(Stats)), purse = Purse(), things = Things();
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene();
+        Require(string.Join("; ", Tribe.Select(Stats)) == stats, $"The tribe was '{stats}', after loading '{string.Join("; ", Tribe.Select(Stats))}'");
+        Require(Purse() == purse && Things() == things && DungeonMaster.Current.MaxMachineLevel == 4, $"The slot had {purse}, {things}, after loading {Purse()}, {Things()}");
+        Require(!DungeonMaster.Current.TryUpgradeMachine(MachineType.Press) && ScholarshipForFind() == 85, "The bonuses of machines are lost after loading");
+        Debug.Log($"[RoundPlayCheck] upgrades work: {stats}");
+    }
+
+    private static IEnumerator CheckHealing(CharacterRoleProfile worker, CharacterRoleProfile warrior, Func<int, int, string, IEnumerator> listed)
+    {
+        var master = DungeonMaster.Current;
+        Learn(UpgradeType.Guard);
+        yield return listed(0, 5, Loc.F("{0}, здоровье {1}", Loc.T("Броневой"), 220));
+        Learn(UpgradeType.Medic);
+        yield return listed(0, 6, Loc.T("лечит тех, кто рядом"));
+        int before = Cardboard;
+        Require(master.TryMakeTribesman(CharacterRoleType.Guard) && master.TryMakeTribesman(CharacterRoleType.Medic) && Cardboard == before - 180, "A guard and a medic cost 90 each");
+        CharacterRoleProfile guard = Tribe[2], medic = Tribe[3];
+        RequireStats(guard, "Guard 220 health, 5.5/14.3 m/s, 17 damage");
+        RequireStats(medic, "Medic 120 health, 6.6/17.6 m/s, 7 damage");
+
+        // Nobody may move or fight while the healing is measured.
+        foreach (var unit in Tribe) unit.GetComponent<SquadOrderRunner>().enabled = false;
+        void Place(CharacterRoleProfile unit, float away)
+        {
+            var body = unit.GetComponent<CharacterController>();
+            body.enabled = false;
+            unit.transform.position = medic.transform.position + Vector3.right * away;
+            body.enabled = true;
+        }
+        Health near = warrior.Character.CharacterHealth, far = worker.Character.CharacterHealth, dead = guard.Character.CharacterHealth;
+        Place(warrior, 4f);
+        Place(worker, 6f);
+        var enemy = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Enemies/HostileCrate.prefab"), medic.transform.position + Vector3.right * 3f, Quaternion.identity).GetComponent<Health>();
+        enemy.GetComponent<SquadOrderRunner>().enabled = false;
+        yield return null;
+        IEnumerator Healed(float expected, string who)
+        {
+            near.SetHealth(50f);
+            far.SetHealth(50f);
+            enemy.SetHealth(10f);
+            yield return Wait(4f);
+            Require(Mathf.Abs(near.CurrentHealth - 50f - expected) <= expected / 4f, $"{who} has healed {near.CurrentHealth - 50f} in 4 s instead of {expected}");
+            Require(far.CurrentHealth == 50f && enemy.CurrentHealth == 10f, $"Healed 6 m away to {far.CurrentHealth}, the enemy to {enemy.CurrentHealth}");
+        }
+        yield return Healed(8f, "One medic");
+        dead.Kill();
+        medic.GetComponent<CharacterProvider>().TakeControl();
+        yield return Healed(8f, "A controlled medic");
+        Require(dead.CurrentHealth == 0f, "The dead must not come back");
+        CameraManager.Instance.ToggleMode();
+        CharacterRoleProfile second = CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Medic).GetComponent<CharacterRoleProfile>();
+        second.GetComponent<SquadOrderRunner>().enabled = false;
+        Place(second, -0.9f);
+        yield return Healed(16f, "Two medics");
+        Object.Destroy(enemy.gameObject);
+        Require(master.TryRecycle(second), "The second medic was not recycled");
+        foreach (var unit in Tribe) unit.GetComponent<SquadOrderRunner>().enabled = true;
+
+        // The orders of the menu.
+        var menu = Object.FindFirstObjectByType<UnitMenu>(FindObjectsInactive.Include);
+        var orders = menu.GetComponent<PopupMenu>();
+        menu.Open(medic);
+        Require(orders.GetComponentsInChildren<TMPro.TMP_Text>().Any(text => text.text == Loc.T("Идти к раненому")), "The menu of a medic has no order of its own");
+        orders.Close();
+        far.SetHealth(50f);
+        near.ResetHealthToMaxHealth();
+        Vector3 start = medic.transform.position;
+        Require(medic.GetComponent<TribeMedic>().TryGoToWounded() && medic.GetComponent<SquadOrderRunner>().Current == SquadOrderRunner.Order.Move, "The medic does not go to the wounded");
+        yield return Until(() => far.CurrentHealth > 50f, 10f, () => $"the medic from {start} does not come: " + Describe(Tribe));
+        foreach (var unit in Tribe) unit.Character.CharacterHealth.ResetHealthToMaxHealth();
+        Require(!medic.GetComponent<TribeMedic>().TryGoToWounded(), "Nobody is wounded, there is nowhere to go");
+        yield return Until(() => Tribe.Count == 3, 20f, "the dead guard stays in the tribe");
+        Debug.Log("[RoundPlayCheck] healing works");
+    }
+
+    private static IEnumerator CheckMachineUpgrades(CharacterRoleProfile worker, CharacterRoleProfile warrior, Func<int, int, string, IEnumerator> listed)
+    {
+        var master = DungeonMaster.Current;
+        Learn(UpgradeType.Thrift);
+        Price price = master.MachinePrice(MachineType.Press);
+        Require(price.Cardboard == 144 && price.Iron == 36, $"The press costs {price} instead of 10 % less");
+        for (int i = 0; i < 5; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
+        Require(master.MachinePrice(MachineType.Press).Cardboard == 64, "The discount of scientists must stop at a half, thrift is added to it");
+        Require(ScholarshipForFind() == 50, "Five scientists give 50 for a find");
+        SaveSlot.Current.Scholarship = 8140;
+        Learn(UpgradeType.Degree);
+        Require(ScholarshipForFind() == 75, "The degree must give a half more");
+        SaveSlot.Current.Scholarship = 8140;
+
+        Learn(UpgradeType.BetterPress);
+        Learn(UpgradeType.BetterGrinder);
+        RequireStats(worker, "Worker 120 health, 6.6/17.6 m/s, 13 damage, 45 cargo, x1.3");
+        RequireStats(warrior, "Warrior 120 health, 6.6/17.6 m/s, 38 damage");
+        yield return listed(1, 2, Loc.F("+{0} к грузу рабочих", 15));
+        Learn(UpgradeType.Conveyor);
+        yield return listed(1, 3, Loc.F("+{0} % к скорости добычи", 15));
+        Learn(UpgradeType.BetterLaminator);
+        Learn(UpgradeType.Microscope);
+        yield return listed(1, 4, Loc.T("изучен, место 2×2"));
+        Require(master.NextUnknown == MachineType.Laminator, "The blueprint room must not offer machines of the tree");
+        master.Learn(MachineType.Laminator);
+        Require(master.NextUnknown == null, "All blueprints are found");
+        foreach (var machine in new[] { MachineType.Laminator, MachineType.Conveyor, MachineType.Microscope }) Require(master.TryBuildMachine(machine, FreeCell(2)), $"{machine} was not built");
+        RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 13 damage, 45 cargo, x1.45");
+        Require(ScholarshipForFind() == 85, "The microscope must give 20 % more");
+        SaveSlot.Current.Scholarship = 8140;
+
+        while (DungeonMaster.MachineLevel(MachineType.Press) < 3) Require(master.TryUpgradeMachine(MachineType.Press), "The press was not upgraded");
+        Require(!master.TryUpgradeMachine(MachineType.Press), "The fourth level must be learnt before");
+        Learn(UpgradeType.FourthLevel);
+        price = master.MachinePrice(MachineType.Press);
+        Require(price.Cardboard == 128 && price.Iron == 48 && price.Circuits == 24, $"The fourth level costs {price} with 60 % off");
+        yield return listed(1, 5, Loc.F("уровень {0} из {1}", 3, 4));
+        Require(master.TryUpgradeMachine(MachineType.Press) && !master.TryUpgradeMachine(MachineType.Press), "The press must grow to level 4 and no more");
+        yield return listed(1, 5, Loc.F("+{0} к грузу рабочих", 60));
+        RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 13 damage, 90 cargo, x1.45");
+
+        // The work itself is faster, not only the number: two cycles beside a real resource.
+        Vector3 place = BaseGrid.ToWorld(FreeCell(2), 2);
+        var prefab = AssetDatabase.LoadAssetAtPath<ResourceNode>("Assets/Prefabs/Resources/ResourceWood.prefab");
+        ResourceNode node = Object.Instantiate(prefab, place + Vector3.up * prefab.transform.position.y, Quaternion.identity);
+        yield return null;
+        Require(worker.Gatherer.TryStartGatherTask(node), "The worker does not go to the resource");
+        yield return Until(() => node.CurrentAmount < node.StartingAmount, 30f, () => "nobody gathers: " + Describe(Tribe));
+        float started = Time.time;
+        int left = node.CurrentAmount;
+        yield return Until(() => node.CurrentAmount < left, 10f, "the second cycle is not over");
+        Require(Mathf.Abs(Time.time - started - node.GatherDuration / 1.45f) < 0.25f, $"A cycle takes {Time.time - started:0.00} s instead of {node.GatherDuration / 1.45f:0.00}");
+        worker.Gatherer.CancelCurrentTask();
+        worker.Gatherer.GiveCargo();
+        Object.Destroy(node.gameObject);
+        yield return Wait(0.5f);
+    }
+
+    private static string SlotFile => Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json");
+
+    /// <summary>What is on the disk, not in memory.</summary>
+    private static SaveSlot Stored()
+    {
+        SaveSlot.Flush();
+        return File.Exists(SlotFile) ? JsonUtility.FromJson<SaveSlot>(File.ReadAllText(SlotFile)) : new SaveSlot();
+    }
+
+    private static int InStock(SaveSlot slot, ResourceType type) => slot.Resources.Where(stored => stored.Type == type).Sum(stored => stored.Amount);
+
+    private static IEnumerator InFile(Func<SaveSlot, bool> condition, string problem)
+    {
+        float end = Time.realtimeSinceStartup + 1.5f;
+        while (!condition(Stored()))
+        {
+            Require(Time.realtimeSinceStartup < end, problem + " within 1.5 s");
+            yield return null;
+        }
+    }
+
+    private static IEnumerator CheckFeedingSaved(string where)
+    {
+        int amount = Cardboard + 5;
+        DungeonMaster.Current.Feed(DungeonMaster.Currency, 5);
+        yield return InFile(slot => InStock(slot, DungeonMaster.Currency) == amount, $"What was fed {where} is not in the slot file");
+    }
+
+    /// <summary>A slot of a newer version: a role, a machine and a blueprint this one does not know.</summary>
+    private static IEnumerator CheckUnknownRecords()
+    {
+        SaveSlot.Flush();
+        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Machines\":[1,0,0,0,0,2],\"Blueprints\":[1,9],\"Upgrades\":[\"DenseCardboard\",\"Чужой\"],\"Names\":[\"Первый\",\"Чужой\",\"Третий\"],\"Squad\":["
+            + (int)CharacterRoleType.Worker + ",99," + (int)CharacterRoleType.Warrior + "]}");
+        var warnings = new List<string>();
+        Application.LogCallback listen = (text, _, type) => { if (type == LogType.Warning && text.Contains("Unknown records")) warnings.Add(text); };
+        Application.logMessageReceived += listen;
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene();
+        Application.logMessageReceived -= listen;
+        Require(Tribe.Select(unit => unit.Role + " " + unit.CustomName).SequenceEqual(new[] { "Worker Первый", "Warrior Третий" }), "Unknown records have moved the tribe: " + Describe(Tribe));
+        Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.IsKnown(MachineType.Grinder), "Known records beside unknown ones were not read");
+        Require(Upgrades.Has(UpgradeType.DenseCardboard) && Upgrades.Current.Points == 0 && SaveSlot.Current.Upgrades.Contains("Чужой"), "An unknown upgrade has spoiled the learnt ones or was lost");
+        Require(warnings.Count == 1, $"{warnings.Count} warnings about unknown records instead of one");
+    }
+
+    /// <summary>Without a worker and without cardboard for one a new worker is free.</summary>
+    private static void CheckFreeWorker()
+    {
+        var master = DungeonMaster.Current;
+        CharacterRoleProfile worker = Tribe.First(unit => unit.Role == CharacterRoleType.Worker);
+        CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, Cardboard);
+        Require(master.TribesmanPrice(CharacterRoleType.Worker) > 0, "A worker must cost while there is one");
+        worker.gameObject.SetActive(false);
+        Require(Tribe.Count == 1 && master.TribesmanPrice(CharacterRoleType.Worker) == 0, "A worker must be free for a tribe without workers and cardboard");
+        Require(master.TribesmanPrice(CharacterRoleType.Warrior) > 0, "Only the worker is free");
+        CollectedResourcesManager.Instance.AddResource(DungeonMaster.Currency, 1000);
+        Require(master.TribesmanPrice(CharacterRoleType.Worker) > 0, "A worker must cost when there is cardboard for it");
+    }
+
+    private static IEnumerator ReloadScene(RoundManager.RoundState expected = RoundManager.RoundState.AtBase)
+    {
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        yield return null;
+        yield return null;
+        yield return Until(() => RoundManager.Instance.State == expected, 60f, $"the game is not {expected} after loading");
+        if (expected == RoundManager.RoundState.AtBase) yield return Wait(1f);
+    }
+
+    // ===== Defeat =====
+
+    private static IEnumerator CheckDefeat()
+    {
+        var rounds = RoundManager.Instance;
+        yield return BuildRound(RoundLayout.MaxLength, CorridorSide.North);
+
+        OpenFog();
+        yield return null;
+        SaveSlot.Flush(); // the time of the main thread alone, without waiting for an earlier write
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        rounds.SaveProgress();
+        Debug.Log($"[RoundPlayCheck] the longest round with {FogOfWar.Current.OpenCells} open cells is saved in {watch.Elapsed.TotalMilliseconds:0.0} ms");
+        // The death of a directly controlled unit must not break the strategy mode.
+        CameraManager.Instance.ToggleMode();
+        Require(CharactersCoordinator.Instance.CurrentPlayer != null, "Nobody is under direct control");
+        var dead = CharactersCoordinator.Instance.CurrentPlayer.GetComponent<CharacterRoleProfile>();
+        dead.Character.CharacterHealth.Kill();
+        int stock = Cardboard;
+        Require(!DungeonMaster.Current.TryRecycle(dead), "A dying tribesman was recycled");
+        yield return Until(() => CameraManager.Instance.IsFreeCameraActive, 20f, "the camera stays with the dead unit");
+        yield return Until(() => !dead.isActiveAndEnabled, 20f, "the dead unit stays");
+        Require(!DungeonMaster.Current.TryRecycle(dead) && Cardboard == stock, "A dead tribesman was recycled");
+
+        int lost = SaveSlot.Current.UnitsLost + Tribe.Count;
+        foreach (var unit in Tribe.ToList()) unit.Character.CharacterHealth.Kill();
+        Require(SaveSlot.Current.UnitsLost == lost && SaveSlot.Current.Round.Distance == 0, $"{SaveSlot.Current.UnitsLost} losses instead of {lost}, or the lost round is still in the slot");
+        yield return Until(() => rounds.State == RoundManager.RoundState.Lost, 20f, "the round goes on without the tribe");
+        rounds.CloseLostRound();
+        yield return Until(() => rounds.State == RoundManager.RoundState.AtBase, 20f, "the lost round was not closed");
+        CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, Cardboard);
+        Require(DungeonMaster.Current.TryMakeTribesman(CharacterRoleType.Worker) && Tribe.Count == 1, "The first tribesman after a defeat must be free");
+        Require(DungeonMaster.Current.TribesmanPrice(CharacterRoleType.Worker) > 0, "Only the first tribesman is free");
+    }
+
+    // ===== Helpers =====
+
+    private static string Describe(IEnumerable<CharacterRoleProfile> units) => string.Join("; ", units.Select(unit =>
+    {
+        var path = unit.Character.FindAbility<CharacterPathfinder3D>();
+        return $"{unit.Role} {unit.transform.position} {unit.GetComponent<SquadOrderRunner>().Current}, health {unit.Character.CharacterHealth.CurrentHealth}, " +
+               $"cargo {(unit.Gatherer ? unit.Gatherer.Cargo : 0)}, task {(unit.Gatherer && unit.Gatherer.HasActiveTask ? unit.Gatherer.CurrentTask.State + " " + unit.Gatherer.CurrentTask.SlotWorldPosition : "none")}, waypoint {path.NextWaypointIndex}";
+    }));
+}

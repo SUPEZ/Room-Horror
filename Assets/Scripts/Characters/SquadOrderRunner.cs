@@ -1,0 +1,606 @@
+using GameResources;
+using MoreMountains.Tools;
+using MoreMountains.TopDownEngine;
+using UnityEngine;
+using UnityEngine.AI;
+
+/// <summary>
+/// Carries out the orders of one unit. Tribesmen get orders from the player, hostile crates have none:
+/// they stand at their post and fight what they see. Everyone fights, damage differs.
+/// </summary>
+[DisallowMultipleComponent]
+[RequireComponent(typeof(Character))]
+public class SquadOrderRunner : MonoBehaviour
+{
+    // Physics layers of the two sides and of the walls between them.
+    public const int TribeLayer = 9;
+    public const int HostileLayer = 13;
+    private const int WallLayer = 7;
+
+    private const float AttackRange = 1.8f;
+    // The unit pivot is 0.35 above the NavMesh and the engine measures in 3D: this is about 0.28 on the floor.
+    private const float WaypointRadius = 0.45f;
+    private const float PassedWaypointRadius = 1f;
+    private const int MaxCorners = 64;
+    private const float ThinkInterval = 0.4f;
+    private const float StallTimeout = 6f;
+    private const float NextNodeRadius = 12f;
+
+    public enum Order { None, Move, Gather, Attack, Return, Explore }
+
+    [SerializeField, Min(1), Tooltip("Damage of one hit, tribesmen get it from their role")] private int _damage = 5;
+    [SerializeField, Min(0f), Tooltip("An idle or working unit attacks enemies it sees within this distance")] private float _sightRadius = 8f;
+
+    private static readonly Collider[] Seen = new Collider[32];
+
+    private Character _character;
+    private CharacterRoleProfile _profile;
+    private CharacterPathfinder3D _path;
+    private CharacterHandleWeapon _weapon;
+    private AIBrain _brain;
+    private bool _restoreBrain;
+    private Weapon _tunedWeapon;
+    private Health _enemy;
+    private bool _onItsOwn; // the fight was started by the unit itself, not by the player
+    private Vector3 _post;
+    private ResourceNode _node;
+    private Vector3 _nodePosition;
+    private ResourceType _nodeType;
+    private bool _unloading;
+    private bool _exploring;  // an exploring unit goes on after a fight
+    private bool _prospecting; // a worker looks for the next resource when the last one is empty
+    private Vector3 _destination;
+    private float _nextThink;
+    private float _nextLook;
+    private Vector3 _progressPosition;
+    private float _progressTime;
+    private float _nextRepath;
+    private NavMeshPath _probe;
+
+    /// <summary>What the unit is doing now.</summary>
+    public Order Current { get; private set; }
+
+    public int Damage
+    {
+        get => _damage;
+        set
+        {
+            _damage = value;
+            TuneWeapon();
+        }
+    }
+
+    private int EnemyMask => 1 << (gameObject.layer == HostileLayer ? TribeLayer : HostileLayer);
+
+    private bool Available => isActiveAndEnabled && _character.CharacterType == Character.CharacterTypes.AI
+        && (!_character.CharacterHealth || _character.CharacterHealth.CurrentHealth > 0);
+
+    private void Awake()
+    {
+        _probe = new NavMeshPath();
+        _character = GetComponent<Character>();
+        _profile = GetComponent<CharacterRoleProfile>();
+        _path = _character.FindAbility<CharacterPathfinder3D>();
+        _weapon = _character.FindAbility<CharacterHandleWeapon>();
+        _brain = GetComponent<AIBrain>();
+        if (_path) _path.DistanceToWaypointThreshold = WaypointRadius;
+    }
+
+    private void Start() => _post = transform.position;
+
+    // ===== Orders =====
+
+    /// <summary>Walks to the nearest resource it can see. Without one it searches in the fog, and it never stops working on its own.</summary>
+    public bool TryProspect()
+    {
+        if (!_profile || !_profile.Gatherer) return Reject("Prospect", "the character role cannot gather resources");
+        ResourceNode node = FindVisibleNode();
+        if (!(node ? TryGather(node) : TryExplore())) return false;
+        _prospecting = true;
+        return true;
+    }
+
+    /// <summary>Opens the fog cell by cell until there is nowhere to go.</summary>
+    public bool TryExplore()
+    {
+        if (!Available) return Reject("Explore", "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (!FindFog(out Vector3 destination)) return Reject("Explore", "there is no fog it can walk to");
+        Begin(Order.Explore);
+        _node = null;
+        _exploring = true;
+        FindFog(out destination); // Begin has released the goal
+        WalkTo(destination);
+        return true;
+    }
+
+    /// <summary>Attacks the nearest enemy that is not hidden by the fog.</summary>
+    public bool TryAttackNearest()
+    {
+        Health nearest = null;
+        float best = float.MaxValue;
+        foreach (SquadOrderRunner enemy in FindObjectsByType<SquadOrderRunner>(FindObjectsSortMode.None))
+        {
+            if (enemy.gameObject.layer != HostileLayer) continue;
+            var health = enemy.GetComponent<Health>();
+            float distance = (enemy.transform.position - transform.position).sqrMagnitude;
+            if (distance >= best || health.CurrentHealth <= 0) continue;
+            nearest = health;
+            best = distance;
+        }
+        return nearest ? TryAttack(nearest) : Reject("Attack", "no enemy is visible");
+    }
+
+    /// <summary>Walks to the nearest blueprint, map or captive it can see.</summary>
+    public bool TryGoToFind()
+    {
+        RoundFind nearest = null;
+        foreach (RoundFind find in FindObjectsByType<RoundFind>(FindObjectsSortMode.None))
+            if (!nearest || (find.transform.position - transform.position).sqrMagnitude < (nearest.transform.position - transform.position).sqrMagnitude) nearest = find;
+        return nearest ? TryMove(nearest.transform.position) : Reject("Move", "no find is visible");
+    }
+
+    public bool TryGather(ResourceNode node)
+    {
+        if (!Available) return Reject("Gather", "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (!_profile) return Reject("Gather", "CharacterRoleProfile is missing");
+        if (!node || !node.CanBeGathered) return Reject("Gather", "resource node is missing or empty");
+        if (!_profile.CanAcceptTask(CharacterTaskType.GatherResources) || !_profile.Gatherer)
+            return Reject("Gather", "the character role cannot gather resources");
+        if (!Reachable(node.transform.position, out _, out string reason)) return Reject("Gather", reason);
+        Begin(Order.Gather);
+        SetNode(node);
+        UpdateGathering();
+        return true;
+    }
+
+    public bool TryMove(Vector3 point)
+    {
+        if (!Available) return Reject("Move", "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (!Reachable(point, out var destination, out string reason)) return Reject("Move", reason);
+        Begin(Order.Move);
+        WalkTo(destination);
+        Debug.Log($"[SquadOrderRunner] '{name}' accepted Move. Requested: {point}, NavMesh destination: {destination}, area mask: {_path.AreaMask}.", this);
+        return true;
+    }
+
+    public bool TryAttack(Health enemy)
+    {
+        if (!Available) return Reject("Attack", "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (_profile && !_profile.CanAcceptTask(CharacterTaskType.Combat)) return Reject("Attack", "the character role cannot accept combat tasks");
+        if (!_weapon || !_weapon.CurrentWeapon) return Reject("Attack", "CharacterHandleWeapon or its current weapon is missing");
+        if (!enemy || enemy.CurrentHealth <= 0) return Reject("Attack", "enemy is missing or dead");
+        if (!Reachable(enemy.transform.position, out var destination, out string reason)) return Reject("Attack", reason);
+        Begin(Order.Attack);
+        _node = null;
+        _enemy = enemy;
+        WalkTo(destination);
+        return true;
+    }
+
+    /// <summary>Walks to the dungeon master, the cargo is unloaded there.</summary>
+    public bool TryReturn()
+    {
+        if (!Available) return Reject("Return", "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (!TryGetFeedingPoint(out var destination, out string reason)) return Reject("Return", reason);
+        Begin(Order.Return);
+        WalkTo(destination);
+        return true;
+    }
+
+    public void CancelOrder()
+    {
+        if (Current == Order.None) return;
+        Release();
+        if (_brain) _brain.BrainActive = _restoreBrain;
+        _node = null;
+        _exploring = _prospecting = false;
+        if (!_onItsOwn) _post = transform.position;
+        _onItsOwn = false;
+        Current = Order.None;
+    }
+
+    private bool Reject(string order, string reason)
+    {
+        Debug.LogWarning($"[SquadOrderRunner] '{name}' rejected {order}: {reason}.", this);
+        return false;
+    }
+
+    private void Begin(Order next, bool onItsOwn = false)
+    {
+        Release();
+        _onItsOwn = onItsOwn;
+        if (!onItsOwn) _exploring = _prospecting = false; // a new order of the player replaces everything
+        _nextThink = 0f;
+        if (_brain)
+        {
+            if (Current == Order.None) _restoreBrain = _brain.BrainActive;
+            _brain.BrainActive = false;
+        }
+        Current = next;
+    }
+
+    /// <summary>Stops everything the current order was doing.</summary>
+    private void Release()
+    {
+        if (_profile && _profile.Gatherer) _profile.Gatherer.CancelCurrentTask();
+        if (_weapon && _weapon.CurrentWeapon) _weapon.ShootStop();
+        StopPath();
+        if (FogOfWar.Current) FogOfWar.Current.ForgetGoal(this);
+        _enemy = null;
+        _unloading = false;
+    }
+
+    private void OnDisable() => CancelOrder();
+
+    // ===== Every frame =====
+
+    private void Update()
+    {
+        // The weapon is equipped after Awake and serves a directly controlled unit too.
+        if (_weapon && _weapon.CurrentWeapon != _tunedWeapon) TuneWeapon();
+        SkipPassedWaypoint();
+
+        if (!Available)
+        {
+            CancelOrder();
+            _post = transform.position;
+            return;
+        }
+
+        switch (Current)
+        {
+            case Order.None:
+                LookForEnemy();
+                break;
+            case Order.Move:
+            case Order.Return:
+                // An order of the player is carried out without stopping for enemies, that is how the tribe retreats.
+                if ((!_onItsOwn || !LookForEnemy()) && !KeepWalking()) CancelOrder();
+                break;
+            case Order.Gather:
+                if (!LookForEnemy()) UpdateGathering();
+                break;
+            case Order.Explore:
+                if (!LookForEnemy()) UpdateExploring();
+                break;
+            case Order.Attack:
+                UpdateAttack();
+                break;
+        }
+    }
+
+    // ===== Exploring =====
+
+    private bool FindFog(out Vector3 destination)
+    {
+        destination = default;
+        return FogOfWar.Current && FogOfWar.Current.TryGetFrontier(this, out Vector3 place) && Reachable(place, out destination, out _);
+    }
+
+    private void UpdateExploring()
+    {
+        bool walking = KeepWalking();
+        if (walking && Time.time < _nextThink) return;
+        _nextThink = Time.time + ThinkInterval;
+
+        if (_prospecting && FindVisibleNode() is ResourceNode node && node)
+        {
+            TryGather(node);
+            _prospecting = true;
+        }
+        else if (!walking || FogOfWar.Current.IsOpen(_destination))
+        {
+            if (FindFog(out Vector3 destination)) WalkTo(destination);
+            else CancelOrder(); // everything is open, or the round is over
+        }
+    }
+
+    // ===== Walking =====
+
+    private bool Reachable(Vector3 point, out Vector3 destination, out string reason)
+    {
+        destination = point;
+        reason = null;
+        if (!_path) { reason = "CharacterPathfinder3D is missing"; return false; }
+        if (!_path.isActiveAndEnabled) { reason = "CharacterPathfinder3D is disabled"; return false; }
+        float sampleDistance = Mathf.Max(0.1f, _path.ClosestPointThreshold);
+        if (!NavMesh.SamplePosition(transform.position, out var start, sampleDistance, _path.AreaMask))
+        {
+            reason = $"unit position {transform.position} is not within {sampleDistance:0.00} of NavMesh (area mask {_path.AreaMask})";
+            return false;
+        }
+        if (!NavMesh.SamplePosition(point, out var end, sampleDistance, _path.AreaMask))
+        {
+            reason = $"requested destination {point} is not within {sampleDistance:0.00} of NavMesh (area mask {_path.AreaMask})";
+            return false;
+        }
+        destination = end.position;
+        if (!NavMesh.CalculatePath(start.position, destination, _path.AreaMask, _probe))
+        {
+            reason = $"NavMesh.CalculatePath failed from {start.position} to {destination}";
+            return false;
+        }
+        if (_probe.status != NavMeshPathStatus.PathComplete)
+        {
+            reason = $"NavMesh path is {_probe.status} from {start.position} to {destination}";
+            return false;
+        }
+        if (_probe.corners.Length == 0)
+        {
+            reason = $"NavMesh returned a complete path without corners from {start.position} to {destination}";
+            return false;
+        }
+        return true;
+    }
+
+    private bool TryGetFeedingPoint(out Vector3 destination, out string reason)
+    {
+        destination = transform.position;
+        reason = "there is no dungeon master";
+        DungeonMaster master = DungeonMaster.Current;
+        if (!master) return false;
+
+        // Units come to different places along the same edge.
+        Vector3 toMaster = Vector3.ProjectOnPlane(master.transform.position - transform.position, Vector3.up).normalized;
+        float shift = Mathf.Abs(GetInstanceID() / 2) % 9 - 4;
+        return Reachable(master.FeedingPoint(transform.position + Vector3.Cross(Vector3.up, toMaster) * shift), out destination, out reason);
+    }
+
+    private void WalkTo(Vector3 destination)
+    {
+        _destination = destination;
+        _progressPosition = transform.position;
+        _progressTime = Time.time;
+        SetPath();
+    }
+
+    private void SetPath()
+    {
+        _nextRepath = Time.time + 1f;
+        // The engine cuts a path that has more corners than this array.
+        if (_path.Waypoints == null || _path.Waypoints.Length < MaxCorners) System.Array.Resize(ref _path.Waypoints, MaxCorners);
+        _path.SetNewDestination(_destination);
+    }
+
+    /// <summary>False when the unit has arrived or cannot get any closer.</summary>
+    private bool KeepWalking()
+    {
+        float left = Vector3.ProjectOnPlane(_destination - transform.position, Vector3.up).magnitude;
+        if (left <= _path.DistanceToWaypointThreshold) return false;
+
+        if (Vector3.ProjectOnPlane(transform.position - _progressPosition, Vector3.up).sqrMagnitude > 0.25f)
+        {
+            _progressPosition = transform.position;
+            _progressTime = Time.time;
+            _nextRepath = Time.time + 1f;
+            return true;
+        }
+
+        // Somebody may already stand at the destination, or a crowd blocks the doorway for a while.
+        if (Time.time - _progressTime > (left < 1.5f ? 0.5f : StallTimeout)) return false;
+        if (Time.time >= _nextRepath) SetPath();
+        return true;
+    }
+
+    /// <summary>On slow frames a fast unit runs past a waypoint and would circle around it.</summary>
+    private void SkipPassedWaypoint()
+    {
+        if (!_path || !_path.TargetPositionSet) return;
+        // The engine makes the array short again when it starts: the order came in the same frame the unit has appeared.
+        if (Current != Order.None && _path.Waypoints.Length < MaxCorners) SetPath();
+        if (_path.NextWaypointIndex <= 0) return;
+
+        int next = _path.NextWaypointIndex;
+        Vector3 waypoint = _path.Waypoints[next];
+        Vector3 leg = Vector3.ProjectOnPlane(waypoint - _path.Waypoints[next - 1], Vector3.up);
+        Vector3 beyond = Vector3.ProjectOnPlane(transform.position - waypoint, Vector3.up);
+        if (Vector3.Dot(leg, beyond) <= 0f || beyond.magnitude > PassedWaypointRadius) return;
+
+        _path.NextWaypointIndex = next + 1 < Mathf.Min(_path.AgentPath.corners.Length, _path.Waypoints.Length) ? next + 1 : -1;
+    }
+
+    private void StopPath()
+    {
+        if (!_path || !_path.TargetPositionSet) return;
+        _path.StopPathfinding();
+        _path.CleanTarget();
+    }
+
+    // ===== Gathering: fill the cargo, feed the dungeon master, go back =====
+
+    private void SetNode(ResourceNode node)
+    {
+        _node = node;
+        _nodePosition = node.transform.position;
+        _nodeType = node.Type;
+    }
+
+    private ResourceNode FindVisibleNode()
+    {
+        ResourceNode best = null;
+        float bestDistance = float.MaxValue;
+        foreach (ResourceNode node in FindObjectsByType<ResourceNode>(FindObjectsSortMode.None))
+        {
+            float distance = (node.transform.position - transform.position).sqrMagnitude;
+            if (distance >= bestDistance || !node.CanBeGathered || !node.HasWorkerCapacity || !Reachable(node.transform.position, out _, out _)) continue;
+            best = node;
+            bestDistance = distance;
+        }
+        return best;
+    }
+
+    private void UpdateGathering()
+    {
+        CharacterGatherer gatherer = _profile.Gatherer;
+        if (gatherer.HasActiveTask) return;
+
+        if (_unloading)
+        {
+            // CharacterGatherer unloads by itself as soon as the dungeon master is near.
+            if (gatherer.Cargo > 0)
+            {
+                if (!KeepWalking() && Time.time >= _nextThink) Unload();
+                return;
+            }
+            _unloading = false;
+            StopPath();
+        }
+
+        // One kind of cargo at a time: the old one goes home first, otherwise it would be lost.
+        if (gatherer.IsFull || (gatherer.Cargo > 0 && gatherer.CargoType != _nodeType))
+        {
+            Unload();
+            return;
+        }
+
+        if (Time.time < _nextThink) return;
+        _nextThink = Time.time + 1f; // all places at the nodes may be taken, then the unit asks again
+        ResourceNode node = FindFreeNode(out bool anythingLeft);
+        if (node)
+        {
+            SetNode(node);
+            CharacterTaskManager.Instance.TryAssignGatherTask(_profile, node);
+        }
+        else if (!anythingLeft)
+        {
+            if (gatherer.Cargo > 0) Unload();
+            else if (!_prospecting || !TryProspect()) CancelOrder();
+        }
+    }
+
+    private void Unload()
+    {
+        _nextThink = Time.time + 1f;
+        _unloading = TryGetFeedingPoint(out var point, out _);
+        if (_unloading) WalkTo(point);
+    }
+
+    /// <summary>The ordered node, or the nearest one beside it when the ordered node is empty or has no free place.</summary>
+    private ResourceNode FindFreeNode(out bool anythingLeft)
+    {
+        anythingLeft = _node && _node.isActiveAndEnabled && _node.CanBeGathered;
+        if (anythingLeft && _node.HasWorkerCapacity) return _node;
+
+        ResourceNode best = null;
+        float bestDistance = NextNodeRadius;
+        foreach (ResourceNode node in FindObjectsByType<ResourceNode>(FindObjectsSortMode.None))
+        {
+            float distance = Vector3.Distance(node.transform.position, _nodePosition);
+            if (!node.CanBeGathered || distance > NextNodeRadius || node.Type != _nodeType) continue;
+            anythingLeft = true;
+            if (!node.HasWorkerCapacity || distance > bestDistance) continue;
+            best = node;
+            bestDistance = distance;
+        }
+        return best;
+    }
+
+    // ===== Fighting =====
+
+    /// <summary>Damage is set per unit, the weapon prefab is shared by everyone.</summary>
+    private void TuneWeapon()
+    {
+        _tunedWeapon = _weapon ? _weapon.CurrentWeapon : null;
+        if (!_tunedWeapon) return;
+        var hit = _tunedWeapon.GetComponentInChildren<DamageOnTouch>(true);
+        hit.MinDamageCaused = hit.MaxDamageCaused = _damage;
+        hit.TargetLayerMask = EnemyMask;
+    }
+
+    /// <summary>Starts a fight when an enemy is in sight.</summary>
+    private bool LookForEnemy()
+    {
+        if (Time.time < _nextLook) return false;
+        _nextLook = Time.time + ThinkInterval;
+        Health enemy = FindEnemy();
+        if (!enemy) return false;
+
+        if (Current == Order.Gather || Current == Order.Explore) _post = transform.position;
+        Begin(Order.Attack, true);
+        _enemy = enemy;
+        WalkTo(enemy.transform.position);
+        return true;
+    }
+
+    private Health FindEnemy()
+    {
+        if (!_weapon || !_weapon.CurrentWeapon) return null;
+
+        Health best = null;
+        float bestDistance = float.MaxValue;
+        int count = Physics.OverlapSphereNonAlloc(transform.position, _sightRadius, Seen, EnemyMask, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            var health = Seen[i].GetComponentInParent<Health>();
+            if (!health || health.CurrentHealth <= 0) continue;
+            float distance = (health.transform.position - transform.position).sqrMagnitude;
+            if (distance >= bestDistance || Physics.Linecast(transform.position, health.transform.position, 1 << WallLayer)) continue;
+            if (!Reachable(health.transform.position, out _, out _)) continue;
+            best = health;
+            bestDistance = distance;
+        }
+        return best;
+    }
+
+    private void UpdateAttack()
+    {
+        bool enemyIsGone = !_enemy || !_enemy.isActiveAndEnabled || _enemy.CurrentHealth <= 0 || !_weapon.CurrentWeapon;
+        // A unit that has started the fight itself must not be lured away from its post.
+        if (enemyIsGone || (_onItsOwn && Vector3.Distance(_enemy.transform.position, _post) > _sightRadius * 2f))
+        {
+            EndFight();
+            return;
+        }
+
+        var direction = _enemy.transform.position - transform.position;
+        direction.y = 0;
+        if (direction.sqrMagnitude <= AttackRange * AttackRange)
+        {
+            StopPath();
+            if (_weapon.WeaponAimComponent) _weapon.WeaponAimComponent.SetCurrentAim(direction.normalized, true);
+            _weapon.ShootStart();
+        }
+        else if (Time.time >= _nextThink)
+        {
+            _weapon.ShootStop();
+            _nextThink = Time.time + ThinkInterval;
+            // Every unit has its own place around the enemy, otherwise they all stand in one point.
+            float angle = Mathf.Abs(GetInstanceID() / 2) * 2.4f;
+            Vector3 place = _enemy.transform.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (AttackRange * 0.6f);
+            if (Reachable(direction.magnitude < 4f ? place : _enemy.transform.position, out _destination, out _)) SetPath();
+            else EndFight();
+        }
+    }
+
+    /// <summary>Back to the work the fight has interrupted.</summary>
+    private void Resume(Order order)
+    {
+        bool exploring = _exploring, prospecting = _prospecting;
+        Begin(order);
+        _exploring = exploring;
+        _prospecting = prospecting;
+    }
+
+    private void EndFight()
+    {
+        bool goBack = _onItsOwn;
+        if (_node)
+        {
+            Resume(Order.Gather);
+            UpdateGathering();
+            return;
+        }
+
+        if (_exploring)
+        {
+            Resume(Order.Explore);
+            WalkTo(transform.position); // it has arrived, so the next frame looks for the fog again
+            return;
+        }
+
+        CancelOrder();
+        if (!goBack || Vector3.Distance(_post, transform.position) < 1.5f || !Reachable(_post, out var destination, out _)) return;
+        Begin(Order.Move, true);
+        WalkTo(destination);
+    }
+}

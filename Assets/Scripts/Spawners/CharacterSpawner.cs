@@ -1,9 +1,12 @@
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
 using MoreMountains.Tools;
 using MoreMountains.TopDownEngine;
 using Unity.AI.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.Serialization;
 
 [DisallowMultipleComponent]
 [AddComponentMenu("Room Horror/Spawners/Character Spawner")]
@@ -14,6 +17,14 @@ public class CharacterSpawner : MonoBehaviour
     {
         public CharacterRoleType Role;
         public GameObject Prefab;
+        public string Title;
+        [Tooltip("What the role is good at, a few words for the price list")] public string Perk;
+        [Min(0), Tooltip("Price of a new tribesman")] public int Price = 30;
+        [Min(1)] public int Health = 100;
+        [Min(1), Tooltip("Damage of one hit")] public int Damage = 5;
+        [Min(1f)] public float WalkSpeed = 6f;
+        [Min(1f), Tooltip("Under direct control, with the run key")] public float RunSpeed = 16f;
+        public Color LightColor = Color.green;
     }
 
     [Header("Base Prefab")]
@@ -26,6 +37,9 @@ public class CharacterSpawner : MonoBehaviour
 
     [Header("Role Overrides")]
     [SerializeField] private RoleSpawnDefinition[] _rolePrefabs;
+
+    [FormerlySerializedAs("_warriorWeapon")]
+    [SerializeField, Tooltip("Everyone fights with it, the damage comes from the role")] private Weapon _meleeWeapon;
 
     [Header("Worker Setup")]
     [SerializeField] private bool _ensureNavMeshPathfinder = true;
@@ -51,11 +65,14 @@ public class CharacterSpawner : MonoBehaviour
     private NavMeshSurface _fallbackRuntimeNavMeshSurface;
     private Coroutine _runtimeNavMeshBuildRoutine;
 
+    public static CharacterSpawner Instance { get; private set; }
+
     public GameObject DefaultCharacterPrefab => _defaultCharacterPrefab;
     public Transform SpawnPoint => _spawnPoint != null ? _spawnPoint : transform;
 
     protected virtual void Awake()
     {
+        Instance = this;
         if (_buildRuntimeNavMeshOnStart && FindObjectsByType<NavMeshSurface>(FindObjectsSortMode.None).Length == 0)
         {
             EnsureFallbackRuntimeNavMeshSurface();
@@ -100,8 +117,16 @@ public class CharacterSpawner : MonoBehaviour
         }
 
         Transform point = SpawnPoint;
-        Vector3 spawnPosition = ResolveSpawnPosition(point);
-        GameObject spawnedObject = Instantiate(prefabToSpawn, spawnPosition, point.rotation, _spawnParent);
+        // Everyone gets an own place, a tribe spawned in one frame would stand in one point.
+        int index = CharacterTaskManager.Instance.RegisteredCharacters.Count % 12;
+        Vector3 offset = Quaternion.Euler(0f, index * 137.5f, 0f) * Vector3.back * (Mathf.Sqrt(index) * 1.1f);
+        return SpawnCharacter(role, point.position + offset);
+    }
+
+    /// <summary>A tribesman who appears in the round, not at the base.</summary>
+    public GameObject SpawnCharacter(CharacterRoleType role, Vector3 place)
+    {
+        GameObject spawnedObject = Instantiate(ResolvePrefab(role), ResolveSpawnPosition(place), SpawnPoint.rotation, _spawnParent);
         ConfigureSpawnedCharacter(spawnedObject, role);
         return spawnedObject;
     }
@@ -133,6 +158,12 @@ public class CharacterSpawner : MonoBehaviour
         CharacterRoleProfile roleProfile = GetOrAddComponent<CharacterRoleProfile>(spawnedObject);
         roleProfile.SetRole(role);
 
+        if (_meleeWeapon && character)
+        {
+            var handler = GetOrAddComponent<CharacterHandleWeapon>(spawnedObject);
+            if (!handler.InitialWeapon) handler.InitialWeapon = _meleeWeapon;
+        }
+
         if (_ensureNavMeshPathfinder)
         {
             EnsureNavMeshPathfinder(spawnedObject, character);
@@ -143,6 +174,8 @@ public class CharacterSpawner : MonoBehaviour
             EnsureWorkerComponents(spawnedObject, character);
             roleProfile.RefreshCachedComponents();
         }
+
+        if (role == CharacterRoleType.Medic) GetOrAddComponent<TribeMedic>(spawnedObject);
 
         if (character != null)
         {
@@ -155,6 +188,65 @@ public class CharacterSpawner : MonoBehaviour
         {
             provider.SetCharacterType(Character.CharacterTypes.AI);
         }
+
+        if (character != null)
+        {
+            GetOrAddComponent<SquadOrderRunner>(spawnedObject);
+            ApplyStats(roleProfile);
+        }
+    }
+
+    public RoleSpawnDefinition GetRole(CharacterRoleType role)
+    {
+        RoleSpawnDefinition definition = System.Array.Find(_rolePrefabs, candidate => candidate.Role == role);
+        return definition ?? new RoleSpawnDefinition { Role = role, Title = role.ToString() };
+    }
+
+    /// <summary>Roles the dungeon master can make now, in the order of the price list.</summary>
+    public IEnumerable<CharacterRoleType> KnownRoles => _rolePrefabs.Select(definition => definition.Role).Where(IsKnown);
+
+    private static bool IsKnown(CharacterRoleType role) =>
+        role == CharacterRoleType.Guard ? Upgrades.Has(UpgradeType.Guard) : role != CharacterRoleType.Medic || Upgrades.Has(UpgradeType.Medic);
+
+    // ===== Stats of a role with the bonuses of upgrades and machines =====
+
+    public static int HealthOf(RoleSpawnDefinition role) =>
+        Mathf.RoundToInt(role.Health + Upgrades.Of(UpgradeType.DenseCardboard) + DungeonMaster.BonusOf(MachineType.Laminator));
+
+    /// <summary>Damage of one hit.</summary>
+    public static int DamageOf(RoleSpawnDefinition role)
+    {
+        float training = role.Role == CharacterRoleType.Warrior ? Upgrades.Of(UpgradeType.WarriorTraining) : 0f;
+        return Mathf.RoundToInt(role.Damage * (1f + (training + DungeonMaster.BonusOf(MachineType.Grinder)) / 100f));
+    }
+
+    public static float SpeedOf(RoleSpawnDefinition role) => role.WalkSpeed * Pace;
+
+    private static float Pace => 1f + Upgrades.Of(UpgradeType.LightSoles) / 100f;
+
+    /// <summary>Called again after a machine is bought or an upgrade is learnt.</summary>
+    public void ApplyStats(CharacterRoleProfile unit)
+    {
+        RoleSpawnDefinition role = GetRole(unit.Role);
+        unit.GetComponentInChildren<Light>().color = role.LightColor;
+
+        CharacterMovement movement = unit.Character.FindAbility<CharacterMovement>();
+        movement.WalkSpeed = SpeedOf(role);
+        movement.ResetSpeed();
+        unit.Character.FindAbility<CharacterRun>().RunSpeed = role.RunSpeed * Pace;
+
+        unit.GetComponent<SquadOrderRunner>().Damage = DamageOf(role);
+        if (unit.Gatherer != null)
+        {
+            unit.Gatherer.ExtraCapacity = Mathf.RoundToInt(Upgrades.Of(UpgradeType.StrongHands) + DungeonMaster.BonusOf(MachineType.Press));
+            unit.Gatherer.WorkSpeed = 1f + (Upgrades.Of(UpgradeType.QuickHands) + DungeonMaster.BonusOf(MachineType.Conveyor)) / 100f;
+        }
+
+        Health health = unit.Character.CharacterHealth;
+        float maximum = HealthOf(role);
+        float current = health.CurrentHealth + maximum - health.MaximumHealth;
+        health.InitialHealth = health.MaximumHealth = maximum;
+        if (health.CurrentHealth > 0f) health.SetHealth(current); // the dying must not come back to life
     }
 
     protected virtual void EnsureWorkerComponents(GameObject spawnedObject, Character character)
@@ -351,6 +443,18 @@ public class CharacterSpawner : MonoBehaviour
         }
 
         DebugSpawnCharacter(CharacterRoleType.Worker);
+    }
+
+    [ContextMenu("Spawn hostile training target (Play Mode)")]
+    private void SpawnTrainingTarget()
+    {
+        if (!Application.isPlaying) return;
+        var target = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        target.name = "Hostile training target";
+        target.layer = SquadOrderRunner.HostileLayer;
+        target.transform.position = ResolveSpawnPosition(SpawnPoint.position + Vector3.right * 3f) + Vector3.up;
+        target.AddComponent<Rigidbody>().isKinematic = true;
+        target.AddComponent<Health>();
     }
 
     protected virtual void DebugSpawnWarrior()

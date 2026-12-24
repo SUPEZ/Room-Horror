@@ -18,7 +18,8 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         Character,
         Player,
         Resource,
-        DungeonMaster
+        DungeonMaster,
+        Enemy
     }
 
     private sealed class MarkerView
@@ -29,15 +30,18 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         public MarkerKind Kind;
     }
 
+    private const int MinTextureSize = 64;
+    private const int MaxTextureSize = 1024;
+
     [Header("Output")]
     [SerializeField] private RawImage _output;
-    [SerializeField, Range(64, 1024)] private int _textureResolution = 256;
     [SerializeField, Range(1f, 60f)] private float _refreshRate = 12f;
     [SerializeField] private Color _backgroundColor = new Color(0.055f, 0.06f, 0.07f, 1f);
 
     [Header("View")]
     [SerializeField] private Transform _explicitFollowTarget;
-    [SerializeField, Min(1f)] private float _orthographicSize = 25f;
+    [SerializeField, Min(1f), Tooltip("Half of the height in metres while the map has its first size, a bigger map shows more")] private float _orthographicSize = 25f;
+    [SerializeField, Min(1f), Tooltip("First height of the map in canvas units")] private float _designHeight = 160f;
     [SerializeField, Min(2f)] private float _cameraHeight = 60f;
     [SerializeField, Min(0f)] private float _followSharpness = 12f;
     [SerializeField] private LayerMask _cullingMask = ~((1 << 5) | (1 << 6) | (1 << 10));
@@ -52,7 +56,8 @@ public sealed class RealtimeMinimapController : MonoBehaviour
     [SerializeField] private Color _playerColor = new Color(0.25f, 1f, 0.35f, 1f);
     [SerializeField] private Color _characterColor = new Color(0.2f, 0.8f, 1f, 1f);
     [SerializeField] private Color _resourceColor = new Color(1f, 0.78f, 0.15f, 1f);
-    [SerializeField] private Color _dungeonMasterColor = new Color(1f, 0.2f, 0.25f, 1f);
+    [SerializeField] private Color _dungeonMasterColor = Color.white;
+    [SerializeField] private Color _enemyColor = new Color(1f, 0.2f, 0.25f, 1f);
 
     private readonly Dictionary<Transform, MarkerView> _markers = new Dictionary<Transform, MarkerView>();
     private readonly HashSet<Transform> _discoveredTargets = new HashSet<Transform>();
@@ -104,6 +109,7 @@ public sealed class RealtimeMinimapController : MonoBehaviour
             return;
         }
 
+        FitToViewport();
         ResolveFollowTarget();
         UpdateCameraPosition();
 
@@ -135,7 +141,6 @@ public sealed class RealtimeMinimapController : MonoBehaviour
 
     private void OnValidate()
     {
-        _textureResolution = Mathf.Clamp(_textureResolution, 64, 1024);
         _refreshRate = Mathf.Clamp(_refreshRate, 1f, 60f);
         _orthographicSize = Mathf.Max(1f, _orthographicSize);
         _cameraHeight = Mathf.Max(2f, _cameraHeight);
@@ -206,10 +211,8 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         }
 
         CreateMarkerContainer();
-        CreateRenderTexture();
         CreateMinimapCamera();
-
-        _output.texture = _renderTexture;
+        FitToViewport();
         _initialized = true;
     }
 
@@ -226,9 +229,17 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         _markerContainer.SetAsLastSibling();
     }
 
-    private void CreateRenderTexture()
+    /// <summary>The player can resize the window: a bigger map shows more of the level, one texture pixel stays one screen pixel.</summary>
+    private void FitToViewport()
     {
-        _renderTexture = new RenderTexture(_textureResolution, _textureResolution, 16, RenderTextureFormat.ARGB32)
+        Vector2 size = _viewport.rect.size;
+        Vector2 pixels = size * _output.canvas.scaleFactor;
+        int width = Mathf.Clamp(Mathf.RoundToInt(pixels.x), MinTextureSize, MaxTextureSize);
+        int height = Mathf.Clamp(Mathf.RoundToInt(pixels.y), MinTextureSize, MaxTextureSize);
+        if (_renderTexture != null && _renderTexture.width == width && _renderTexture.height == height) return;
+
+        ReleaseRenderTexture();
+        _renderTexture = new RenderTexture(width, height, 16, RenderTextureFormat.ARGB32)
         {
             name = "Realtime Minimap Texture",
             antiAliasing = 1,
@@ -246,6 +257,12 @@ public sealed class RealtimeMinimapController : MonoBehaviour
             mipLevel = 0,
             slice = 0
         };
+
+        _output.texture = _renderTexture;
+        _minimapCamera.targetTexture = _renderTexture;
+        _minimapCamera.aspect = size.x / size.y;
+        _minimapCamera.orthographicSize = _orthographicSize * size.y / _designHeight;
+        _nextRenderTime = 0f;
     }
 
     private void CreateMinimapCamera()
@@ -256,14 +273,13 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         };
 
         _minimapCamera = _cameraObject.AddComponent<Camera>();
-        _minimapCamera.targetTexture = _renderTexture;
         _minimapCamera.enabled = false;
 
         UniversalAdditionalCameraData cameraData = _minimapCamera.GetUniversalAdditionalCameraData();
         cameraData.renderPostProcessing = false;
         cameraData.renderShadows = false;
         cameraData.requiresColorTexture = false;
-        cameraData.requiresDepthTexture = false;
+        cameraData.requiresDepthTexture = true; // the fog of war needs it
         cameraData.antialiasing = AntialiasingMode.None;
 
         ApplyCameraSettings();
@@ -272,8 +288,6 @@ public sealed class RealtimeMinimapController : MonoBehaviour
     private void ApplyCameraSettings()
     {
         _minimapCamera.orthographic = true;
-        _minimapCamera.orthographicSize = _orthographicSize;
-        _minimapCamera.aspect = 1f;
         _minimapCamera.clearFlags = CameraClearFlags.SolidColor;
         _minimapCamera.backgroundColor = _backgroundColor;
         _minimapCamera.cullingMask = _cullingMask;
@@ -302,10 +316,7 @@ public sealed class RealtimeMinimapController : MonoBehaviour
             }
         }
 
-        Camera mainCamera = Camera.main;
-        _followTarget = mainCamera != null && mainCamera != _minimapCamera
-            ? mainCamera.transform
-            : null;
+        _followTarget = CameraManager.HasInstance ? CameraManager.Instance.Target : null;
     }
 
     private void UpdateCameraPosition()
@@ -325,8 +336,11 @@ public sealed class RealtimeMinimapController : MonoBehaviour
 
         _cameraObject.transform.SetPositionAndRotation(
             new Vector3(_mapCenter.x, _mapCenter.y + _cameraHeight, _mapCenter.z),
-            Quaternion.Euler(90f, 0f, 0f));
+            Quaternion.Euler(90f, ViewYaw, 0f));
     }
+
+    /// <summary>The top of the map is the side the main camera looks to.</summary>
+    private static float ViewYaw => Camera.main != null ? Camera.main.transform.eulerAngles.y : 0f;
 
     private void DiscoverMarkers()
     {
@@ -350,6 +364,17 @@ public sealed class RealtimeMinimapController : MonoBehaviour
                     : MarkerKind.Character;
 
                 RegisterMarker(character.transform, kind);
+            }
+        }
+
+        if (_showCharacters)
+        {
+            foreach (SquadOrderRunner unit in FindObjectsByType<SquadOrderRunner>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            {
+                if (unit.gameObject.layer == SquadOrderRunner.HostileLayer)
+                {
+                    RegisterMarker(unit.transform, MarkerKind.Enemy);
+                }
             }
         }
 
@@ -448,6 +473,8 @@ public sealed class RealtimeMinimapController : MonoBehaviour
                 return _resourceColor;
             case MarkerKind.DungeonMaster:
                 return _dungeonMasterColor;
+            case MarkerKind.Enemy:
+                return _enemyColor;
             default:
                 return _characterColor;
         }
@@ -463,6 +490,7 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         Rect rect = _markerContainer.rect;
         float halfWorldHeight = _minimapCamera.orthographicSize;
         float halfWorldWidth = halfWorldHeight * _minimapCamera.aspect;
+        Quaternion worldToMap = Quaternion.Euler(0f, -ViewYaw, 0f);
 
         foreach (KeyValuePair<Transform, MarkerView> pair in _markers)
         {
@@ -473,7 +501,7 @@ public sealed class RealtimeMinimapController : MonoBehaviour
                 continue;
             }
 
-            Vector3 offset = marker.Target.position - _mapCenter;
+            Vector3 offset = worldToMap * (marker.Target.position - _mapCenter);
             Vector2 normalized = new Vector2(offset.x / halfWorldWidth, offset.z / halfWorldHeight);
             bool inside = Mathf.Abs(normalized.x) <= 1f && Mathf.Abs(normalized.y) <= 1f;
 
@@ -507,6 +535,15 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         }
     }
 
+    private void ReleaseRenderTexture()
+    {
+        if (_renderTexture == null) return;
+        if (_minimapCamera != null) _minimapCamera.targetTexture = null;
+        _renderTexture.Release();
+        Destroy(_renderTexture);
+        _renderTexture = null;
+    }
+
     private void ReleaseRuntimeResources()
     {
         if (!_initialized)
@@ -538,13 +575,7 @@ public sealed class RealtimeMinimapController : MonoBehaviour
             _minimapCamera = null;
         }
 
-        if (_renderTexture != null)
-        {
-            _renderTexture.Release();
-            Destroy(_renderTexture);
-            _renderTexture = null;
-        }
-
+        ReleaseRenderTexture();
         _renderRequest = null;
 
         if (_ownsRectMask && _rectMask != null)

@@ -10,7 +10,7 @@ public class FreeCameraStateMachine : MonoBehaviour
 {
     [Header("State Settings")]
     [Tooltip("Initial state when entering free camera mode")]
-    [SerializeField] private FreeCameraState startState = FreeCameraState.None;
+    [SerializeField] private FreeCameraState startState = FreeCameraState.Manipulator;
 
     [Header("Input Keys")]
     [Tooltip("Key to switch to None state")]
@@ -57,7 +57,7 @@ public class FreeCameraStateMachine : MonoBehaviour
     /// </summary>
     private void HandleInput()
     {
-        if (Keyboard.current == null) return;
+        if (Keyboard.current == null || CameraManager.IsTyping) return;
 
         if (Keyboard.current[noneKey].wasPressedThisFrame)
         {

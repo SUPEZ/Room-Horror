@@ -62,7 +62,7 @@
 
 “екущие стандартные соответстви€ роли и задач:
 
-- `Warrior`: `Combat`
+- все роли: `Combat`, отличаетс€ только урон (`CharacterSpawner`)
 - `Scout`: `Scout`
 - `Worker`: `GatherResources`, `Build`
 - `Scientist`: `Research`
@@ -71,7 +71,5 @@
 
 ## —ледующие Ўаги
 
-- подключить `ManipulatorMode` к `CharacterTaskManager.TryAssignGatherTask(...)`
-- добавить UI дл€ отображени€ ресурсов из `CollectedResourcesManager`
 - провести через ту же ролевую схему задачи строительства, разведки и исследований
 - расширить цикл сбора от одиночного тика до повторени€ до опустошени€ или доставки на склад

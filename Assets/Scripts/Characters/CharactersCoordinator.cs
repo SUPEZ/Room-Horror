@@ -11,19 +11,11 @@ public class CharactersCoordinator : MMSingleton<CharactersCoordinator>
 {
     [Header("Click-to-Control")]
     [SerializeField] private bool _allowClickToTakeControl = true;
-    [SerializeField] private float _clickRayDistance = 1000f;
 
     public List<CharacterProvider> AllCharacters { get; private set; } = new List<CharacterProvider>();
 
     public CharacterProvider CurrentPlayer { get; private set; }
     public CharacterProvider LastControlledPlayer { get; private set; }
-
-    private Camera _mainCamera;
-
-    private void Start()
-    {
-        _mainCamera = Camera.main;
-    }
 
     private void Update()
     {
@@ -85,7 +77,7 @@ public class CharactersCoordinator : MMSingleton<CharactersCoordinator>
                 CurrentPlayer = character;
                 LastControlledPlayer = character;
             }
-            else
+            else if (character.ControlledCharacter.CharacterType == MoreMountains.TopDownEngine.Character.CharacterTypes.Player)
             {
                 character.SetCharacterType(MoreMountains.TopDownEngine.Character.CharacterTypes.AI);
             }
@@ -106,7 +98,8 @@ public class CharactersCoordinator : MMSingleton<CharactersCoordinator>
                 continue;
             }
 
-            character.SetCharacterType(MoreMountains.TopDownEngine.Character.CharacterTypes.AI);
+            if (character.ControlledCharacter.CharacterType == MoreMountains.TopDownEngine.Character.CharacterTypes.Player)
+                character.SetCharacterType(MoreMountains.TopDownEngine.Character.CharacterTypes.AI);
         }
         CurrentPlayer = null;
     }
@@ -133,23 +126,13 @@ public class CharactersCoordinator : MMSingleton<CharactersCoordinator>
             return;
         }
 
-        if (_mainCamera == null)
-        {
-            _mainCamera = Camera.main;
-            if (_mainCamera == null)
-            {
-                return;
-            }
-        }
-
-        Ray ray = _mainCamera.ScreenPointToRay(Input.mousePosition);
-        if (!Physics.Raycast(ray, out RaycastHit hit, _clickRayDistance))
+        if (!CameraManager.HasInstance || !CameraManager.Instance.PointerRaycast(out RaycastHit hit))
         {
             return;
         }
 
         CharacterProvider provider = hit.collider.GetComponentInParent<CharacterProvider>();
-        if (provider == null || provider == CurrentPlayer)
+        if (provider == null || !provider.CanBeControlled || provider == CurrentPlayer)
         {
             return;
         }

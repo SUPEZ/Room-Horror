@@ -5,35 +5,38 @@ EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Scenes:
+  - enabled: 1
+    path: Assets/Scenes/MainHideoutScene3D.unity
+    guid: 8a0285de3adac2d4aafd50c4cbe8e6b6
   - enabled: 0
-    path: Assets/Examples/ClashOfHeroes/Scenes/MainMenu.unity
+    path: Assets/TBSFramework/Examples/ClashOfHeroes/Scenes/MainMenu.unity
     guid: 9b06ebe9058c9e340bf7592ff74e088d
   - enabled: 0
-    path: Assets/Examples/ClashOfHeroes/Scenes/Level3.unity
+    path: Assets/TBSFramework/Examples/ClashOfHeroes/Scenes/Level3.unity
     guid: 8810fb2b4a1f6674893f10c8bde664c4
   - enabled: 0
-    path: Assets/Examples/ClashOfHeroes/Scenes/Level1.unity
+    path: Assets/TBSFramework/Examples/ClashOfHeroes/Scenes/Level1.unity
     guid: f336028e967edc346bf47e6322536d2d
   - enabled: 0
-    path: Assets/Examples/ClashOfHeroes/Scenes/Level2.unity
+    path: Assets/TBSFramework/Examples/ClashOfHeroes/Scenes/Level2.unity
     guid: e469188674995954b9cb61a5f98777ce
   - enabled: 0
     path: Assets/Examples/ClashOfHeroes/Scenes/scene4-multi.unity
     guid: 5c468b9baa84c3f41a8ed0bc79f0cf41
   - enabled: 0
-    path: Assets/Examples/LegacyDemos/Example1/Scenes/Example1.unity
+    path: Assets/TBSFramework/Examples/LegacyDemos/Example1/Scenes/Example1.unity
     guid: 6749e40eb341cd345bc0674e7751f582
   - enabled: 0
-    path: Assets/Examples/LegacyDemos/Example4/Scenes/Example4.unity
+    path: Assets/TBSFramework/Examples/LegacyDemos/Example4/Scenes/Example4.unity
     guid: 412e904335640844d89f65cbb0ec8bc2
   - enabled: 0
-    path: Assets/Examples/LegacyDemos/Example1/Scenes/Example1Multi.unity
+    path: Assets/TBSFramework/Examples/LegacyDemos/Example1/Scenes/Example1-multi.unity
     guid: 0978379638da34d48bc88043e9472058
   - enabled: 0
-    path: Assets/Examples/TilemapExample/Scenes/TilemapExample-multi.unity
+    path: Assets/TBSFramework/Examples/TilemapExample/Scenes/TilemapExample-multi.unity
     guid: 8c90466e66c43824fb1d4daf0d5cae22
   - enabled: 1
-    path: Assets/Examples/LegacyDemos/Example4/Scenes/Example4-multi.unity
+    path: Assets/TBSFramework/Examples/LegacyDemos/Example4/Scenes/Example4-multi.unity
     guid: 0ab4c93f1ec759043b34ba5ff206b479
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0

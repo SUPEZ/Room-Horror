@@ -2,26 +2,42 @@ using UnityEngine;
 using MoreMountains.TopDownEngine;
 using MoreMountains.Tools;
 using UnityEngine.InputSystem;
+using UnityEngine.EventSystems;
 using GameModes;
 
 /// <summary>
-/// Camera Manager - controls two camera modes:
+/// Camera Manager - one camera rig for both modes, so distance, zoom and view side stay the same when they switch:
 /// 1. Free Camera - camera follows invisible target object controlled by WASD/Mouse + State Machine for game modes
-/// 2. Character Mode - camera follows player character controlled by TopDown Engine
-/// Switch modes with F4
+/// 2. Character Mode - the same target follows the character controlled by TopDown Engine
+/// Switch modes with F4, turn the view between its four sides with Q and E
 /// </summary>
+[DefaultExecutionOrder(-150)] // before InputManager: it must not read a press that belongs to a window
 public class CameraManager : MMSingleton<CameraManager>
 {
-    private const float MouseDragReferenceDeltaTime = 1f / 60f;
+    private const int WallLayer = 7;
+    private const float PointerRayDistance = 1000f;
 
     [Header("Camera Mode Settings")] [Tooltip("Camera mode to start with")]
     public CameraMode startMode = CameraMode.FreeCamera;
 
-    [Header("Free Camera Settings")] [Tooltip("Movement speed for invisible target (units per second)")]
-    public float targetMoveSpeed = 10f;
+    [Header("View")] [Tooltip("Angle between the camera direction and the ground")] [Range(20f, 80f)]
+    public float pitch = 45f;
 
-    [Tooltip("Mouse drag speed for invisible target")]
-    public float mouseDragSpeed = 0.5f;
+    [Tooltip("Distance to the ground in the middle of the screen. The projection is orthographic, so it does not change the scale, " +
+             "but it must exceed maxOrthographicSize: otherwise the bottom of the screen gets behind the camera")]
+    public float distance = 30f;
+
+    [Tooltip("Degrees per second while the view turns to another side")]
+    public float turnSpeed = 360f;
+
+    [Tooltip("Ground point in the middle of the screen when the game starts")]
+    public Vector3 startFocus = new Vector3(0f, 0f, -4.5f);
+
+    [Tooltip("Light without shadows that turns with the camera: 2D sprites are lit the same from all four sides")]
+    public Light viewLight;
+
+    [Header("Free Camera Settings")] [Tooltip("Movement speed for invisible target (units per second) at the closest zoom, it grows with the visible area")]
+    public float targetMoveSpeed = 10f;
 
     [Tooltip("Mouse button for dragging (0=Left, 1=Right, 2=Middle)")]
     public int dragMouseButton = 2;
@@ -52,14 +68,6 @@ public class CameraManager : MMSingleton<CameraManager>
     [Tooltip("Maximum field of view for perspective camera")]
     public float maxFieldOfView = 80f;
 
-    [Header("Bounds")] [Tooltip("Limit movement to these bounds (optional)")]
-    public Collider boundsCollider;
-
-    [Tooltip("Limit movement to these bounds 2D (optional)")]
-    public Collider2D boundsCollider2D;
-
-    [Tooltip("Padding from bounds edges")] public float boundsPadding = 1f;
-
     [Header("References")] [Tooltip("Main camera (auto-detected if null)")]
     public Camera mainCamera;
 
@@ -71,13 +79,25 @@ public class CameraManager : MMSingleton<CameraManager>
     public bool IsFreeCameraActive => CurrentMode == CameraMode.FreeCamera;
     public bool IsCharacterModeActive => CurrentMode == CameraMode.CharacterFollow;
 
+    /// <summary>Side the camera looks to: 0 north (+Z), 1 east (+X), 2 south, 3 west.</summary>
+    public int ViewSide { get; private set; }
+
+    /// <summary>Ground point in the middle of the screen, the minimap follows it too.</summary>
+    public Transform Target => _invisibleTarget != null ? _invisibleTarget.transform : null;
+
     // Internal components
     private GameObject _invisibleTarget;
     private Bounds _bounds;
     private bool _hasBounds;
     private Vector3 _lastMousePosition;
     private bool _isDragging;
-    private Vector3 _freeCameraVelocity;
+    private bool _pressedOverUi; // a mouse button went down over a window and is still held
+    private Vector3 _focus;
+    private Vector3 _focusVelocity;
+    private float _yaw;
+    private Transform _followedCharacter;
+    private Vector3? _shown; // the camera glides there until the player takes it
+    private float? _shownSize; // the same for the zoom
 
     // Game mode components
     private ManipulatorMode _manipulatorMode;
@@ -96,13 +116,19 @@ public class CameraManager : MMSingleton<CameraManager>
         base.Awake();
         InitializeCamera();
         CreateInvisibleTarget();
-        UpdateBounds();
         InitializeStateMachine();
         InitializeGameModes();
     }
 
     private void Start()
     {
+        // Movement keys follow the screen from every view side.
+        if (InputManager.HasInstance)
+        {
+            InputManager.Instance.SetCamera(mainCamera, true);
+            InputManager.Instance.RotateInputBasedOnCameraDirection = true;
+        }
+
         // Free camera must become active immediately. Waiting for a player here
         // leaves the state machine disabled and lets the TDE camera keep following
         // its previous/default target during the first frames (or forever in a
@@ -142,8 +168,15 @@ public class CameraManager : MMSingleton<CameraManager>
 
     private void Update()
     {
-        HandleModeSwitch();
+        TrackPress();
+        SetUnitInput(!IsTyping && !MessageBox.IsAnyOpen && !_pressedOverUi);
+        if (!IsTyping)
+        {
+            HandleModeSwitch();
+            HandleViewInput();
+        }
         HandleZoomInput();
+        if (_shownSize.HasValue) GlideToShownSize(_shownSize.Value);
 
         if (CurrentMode == CameraMode.FreeCamera)
         {
@@ -172,7 +205,7 @@ public class CameraManager : MMSingleton<CameraManager>
     private void CreateInvisibleTarget()
     {
         _invisibleTarget = new GameObject("CameraTarget_Invisible");
-        _invisibleTarget.transform.position = mainCamera != null ? mainCamera.transform.position : Vector3.zero;
+        _invisibleTarget.transform.position = _focus = startFocus;
 
         // Make it invisible but keep in hierarchy for debugging
         var meshRenderer = _invisibleTarget.AddComponent<MeshRenderer>();
@@ -181,50 +214,44 @@ public class CameraManager : MMSingleton<CameraManager>
         Debug.Log("[CameraManager] Invisible camera target created at: " + _invisibleTarget.transform.position);
     }
 
-    /// <summary>
-    /// Update bounds from colliders
-    /// </summary>
-    private void UpdateBounds()
+    /// <summary>The player types in a window, keys belong to the text.</summary>
+    public static bool IsTyping =>
+        EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null
+        && EventSystem.current.currentSelectedGameObject.TryGetComponent(out TMPro.TMP_InputField field) && field.isFocused;
+
+    /// <summary>A press belongs to the place where it began: to a window or to the level.</summary>
+    private void TrackPress()
     {
-        if (boundsCollider != null)
-        {
-            _bounds = boundsCollider.bounds;
-            _hasBounds = true;
-        }
-        else if (boundsCollider2D != null)
-        {
-            Bounds bounds2D = boundsCollider2D.bounds;
-            _bounds = new Bounds(
-                new Vector3(bounds2D.center.x, _invisibleTarget.transform.position.y, bounds2D.center.y),
-                new Vector3(bounds2D.size.x, 0f, bounds2D.size.y)
-            );
-            _hasBounds = true;
-        }
-        else if (LevelManager.HasInstance)
-        {
-            // Auto-detect bounds from LevelManager
-            if (LevelManager.Instance.BoundsCollider != null)
-            {
-                _bounds = LevelManager.Instance.BoundsCollider.bounds;
-                _hasBounds = true;
-                Debug.Log("[CameraManager] Bounds detected from LevelManager (3D)");
-            }
-            else if (LevelManager.Instance.BoundsCollider2D != null)
-            {
-                Bounds bounds2D = LevelManager.Instance.BoundsCollider2D.bounds;
-                _bounds = new Bounds(
-                    new Vector3(bounds2D.center.x, _invisibleTarget.transform.position.y, bounds2D.center.y),
-                    new Vector3(bounds2D.size.x, 0f, bounds2D.size.y)
-                );
-                _hasBounds = true;
-                Debug.Log("[CameraManager] Bounds detected from LevelManager (2D)");
-            }
-        }
-        else
-        {
-            _hasBounds = false;
-            Debug.LogWarning("[CameraManager] No bounds detected - camera movement unlimited");
-        }
+        Mouse mouse = Mouse.current;
+        if (mouse == null) return;
+
+        if (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame || mouse.middleButton.wasPressedThisFrame)
+            _pressedOverUi |= IsPointerOverUi();
+        else if (!mouse.leftButton.isPressed && !mouse.rightButton.isPressed && !mouse.middleButton.isPressed)
+            _pressedOverUi = false;
+    }
+
+    /// <summary>TopDown Engine knows nothing about the windows: without this the controlled unit walks and hits while the player types and clicks.</summary>
+    private static void SetUnitInput(bool active)
+    {
+        if (!InputManager.HasInstance || InputManager.Instance.InputDetectionActive == active) return;
+
+        InputManager input = InputManager.Instance;
+        input.InputDetectionActive = active;
+        if (active) return;
+        // It keeps the last values: the unit would go on walking and hitting.
+        input.SetMovement(Vector2.zero);
+        input.SetSecondaryMovement(Vector2.zero);
+        input.ForceAllButtonStatesTo(MMInput.ButtonStates.ButtonUp);
+    }
+
+    /// <summary>
+    /// Limits the ground point the free camera can look at
+    /// </summary>
+    public void SetBounds(Bounds bounds)
+    {
+        _bounds = bounds;
+        _hasBounds = true;
     }
 
     /// <summary>
@@ -324,6 +351,17 @@ public class CameraManager : MMSingleton<CameraManager>
     }
 
     /// <summary>
+    /// Handle turning the view: E looks to the right, Q to the left
+    /// </summary>
+    private void HandleViewInput()
+    {
+        if (Keyboard.current == null) return;
+
+        if (Keyboard.current.eKey.wasPressedThisFrame) TurnView(1);
+        if (Keyboard.current.qKey.wasPressedThisFrame) TurnView(-1);
+    }
+
+    /// <summary>
     /// Handle input for free camera mode (WASD and mouse drag)
     /// </summary>
     private void HandleFreeCameraInput()
@@ -333,7 +371,7 @@ public class CameraManager : MMSingleton<CameraManager>
         // WASD movement
         Vector2 input = Vector2.zero;
 
-        if (Keyboard.current != null)
+        if (Keyboard.current != null && !IsTyping)
         {
             if (Keyboard.current.wKey.isPressed || Keyboard.current.upArrowKey.isPressed)
                 input.y += 1f;
@@ -347,22 +385,40 @@ public class CameraManager : MMSingleton<CameraManager>
 
         if (input.sqrMagnitude > 0f)
         {
+            _shown = null;
             input.Normalize();
-            Vector3 movement = new Vector3(input.x, 0f, input.y) * (targetMoveSpeed * Time.deltaTime);
-            _invisibleTarget.transform.position += movement;
+            float speed = targetMoveSpeed * GameSettings.Current.CameraSpeed * mainCamera.orthographicSize / minOrthographicSize;
+            MoveTarget(new Vector3(input.x, 0f, input.y) * (speed * Time.unscaledDeltaTime));
         }
 
         // Mouse drag
         HandleMouseDrag();
+        if (_isDragging) _shown = null;
+        if (_shown.HasValue) GlideToShown(_shown.Value);
 
         // Apply bounds
         if (_hasBounds)
         {
             Vector3 pos = _invisibleTarget.transform.position;
-            pos.x = Mathf.Clamp(pos.x, _bounds.min.x + boundsPadding, _bounds.max.x - boundsPadding);
-            pos.z = Mathf.Clamp(pos.z, _bounds.min.z + boundsPadding, _bounds.max.z - boundsPadding);
+            pos.x = Mathf.Clamp(pos.x, _bounds.min.x, _bounds.max.x);
+            pos.z = Mathf.Clamp(pos.z, _bounds.min.z, _bounds.max.z);
             _invisibleTarget.transform.position = pos;
         }
+    }
+
+    private void GlideToShown(Vector3 place)
+    {
+        Vector3 position = _invisibleTarget.transform.position;
+        float speed = Mathf.Max(12f, Vector3.Distance(position, place) * 2.5f);
+        _invisibleTarget.transform.position = Vector3.MoveTowards(position, place, speed * Time.unscaledDeltaTime);
+        if (_invisibleTarget.transform.position == place) _shown = null;
+    }
+
+    private void GlideToShownSize(float size)
+    {
+        float speed = Mathf.Max(4f, Mathf.Abs(size - mainCamera.orthographicSize) * 5f);
+        mainCamera.orthographicSize = Mathf.MoveTowards(mainCamera.orthographicSize, size, speed * Time.unscaledDeltaTime);
+        if (mainCamera.orthographicSize == size) _shownSize = null;
     }
 
     /// <summary>
@@ -387,15 +443,16 @@ public class CameraManager : MMSingleton<CameraManager>
 
             if (!_isDragging)
             {
+                if (_pressedOverUi) return;
                 _isDragging = true;
                 _lastMousePosition = currentMousePosition;
             }
             else
             {
                 Vector3 delta = currentMousePosition - _lastMousePosition;
-                Vector3 movement = new Vector3(-delta.x, 0f, -delta.y) *
-                                   (mouseDragSpeed * MouseDragReferenceDeltaTime);
-                _invisibleTarget.transform.position += movement;
+                // The grabbed ground point stays under the cursor. The ground is tilted, so a pixel covers more of it vertically.
+                float unitsPerPixel = 2f * mainCamera.orthographicSize / Screen.height;
+                MoveTarget(new Vector3(-delta.x, 0f, -delta.y / Mathf.Sin(pitch * Mathf.Deg2Rad)) * unitsPerPixel);
                 _lastMousePosition = currentMousePosition;
             }
         }
@@ -404,6 +461,16 @@ public class CameraManager : MMSingleton<CameraManager>
             _isDragging = false;
         }
     }
+
+    /// <summary>
+    /// Moves the invisible target along the ground, the offset is given in screen directions
+    /// </summary>
+    private void MoveTarget(Vector3 screenOffset)
+    {
+        _invisibleTarget.transform.position += Quaternion.Euler(0f, _yaw, 0f) * screenOffset;
+    }
+
+    private static bool IsPointerOverUi() => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 
     /// <summary>
     /// Handle mouse wheel zoom for both orthographic and perspective cameras
@@ -416,12 +483,13 @@ public class CameraManager : MMSingleton<CameraManager>
         }
 
         float scrollDelta = Mouse.current.scroll.ReadValue().y;
-        if (Mathf.Abs(scrollDelta) < 0.01f)
+        if (Mathf.Abs(scrollDelta) < 0.01f || IsPointerOverUi())
         {
             return;
         }
 
-        float zoomDelta = Mathf.Clamp(scrollDelta, -1f, 1f) * zoomStep;
+        _shownSize = null;
+        float zoomDelta = Mathf.Clamp(scrollDelta, -1f, 1f) * zoomStep * GameSettings.Current.ZoomStep;
 
         if (mainCamera.orthographic)
         {
@@ -442,17 +510,54 @@ public class CameraManager : MMSingleton<CameraManager>
     // ========== PUBLIC API ==========
 
     /// <summary>
-    /// Toggle between camera modes
+    /// Turns the view by quarter turns: positive to the right, negative to the left
+    /// </summary>
+    public void TurnView(int quarterTurns)
+    {
+        ViewSide = (int)Mathf.Repeat(ViewSide + quarterTurns, 4);
+    }
+
+    /// <summary>
+    /// Glides to a place on the ground, the player can take the camera back at any moment
+    /// </summary>
+    /// <param name="orthographicSize">New zoom, 0 leaves it as it is</param>
+    public void Show(Vector3 place, float orthographicSize = 0f)
+    {
+        _shown = new Vector3(place.x, 0f, place.z);
+        if (orthographicSize > 0f) _shownSize = Mathf.Clamp(orthographicSize, minOrthographicSize, maxOrthographicSize);
+    }
+
+    /// <summary>
+    /// Finds what is under the pointer. A wall that does not face the camera is drawn as a thin strip on the floor,
+    /// so the pointer goes through it to the unit or the floor behind.
+    /// </summary>
+    public bool PointerRaycast(out RaycastHit hit, int layerMask = Physics.DefaultRaycastLayers)
+    {
+        Ray ray = mainCamera.ScreenPointToRay(Input.mousePosition);
+        while (Physics.Raycast(ray, out hit, PointerRayDistance, layerMask, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.collider.gameObject.layer != WallLayer || Vector3.Dot(hit.collider.transform.forward, ray.direction) > 0.1f) return true;
+            ray.origin = hit.point + ray.direction * 0.01f; // a ray does not hit the collider it starts in
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Toggle between camera modes, the selected unit is controlled first
     /// </summary>
     public void ToggleMode()
     {
         if (CurrentMode == CameraMode.FreeCamera)
         {
-            SetMode(CameraMode.CharacterFollow);
+            CharacterProvider selected = _manipulatorMode.PreferredCharacter;
+            if (selected != null) selected.TakeControl();
+            else SetMode(CameraMode.CharacterFollow);
         }
         else
         {
             SetMode(CameraMode.FreeCamera);
+            if (stateMachine) stateMachine.SetState(FreeCameraStateMachine.FreeCameraState.Manipulator);
         }
     }
 
@@ -486,23 +591,13 @@ public class CameraManager : MMSingleton<CameraManager>
             CreateInvisibleTarget();
         }
 
-        // Position invisible target at current camera position
-        if (mainCamera != null)
-        {
-            Vector3 camPos = mainCamera.transform.position;
-            _invisibleTarget.transform.position =
-                new Vector3(camPos.x, _invisibleTarget.transform.position.y, camPos.z);
-            _freeCameraVelocity = Vector3.zero;
-        }
+        _followedCharacter = null;
 
         // Enable State Machine
         if (stateMachine != null)
         {
             stateMachine.Enable();
         }
-
-        // Stop camera following character
-        MMCameraEvent.Trigger(MMCameraEventTypes.StopFollowing);
 
         // Turn all CharacterProviders to AI
         if (CharactersCoordinator.HasInstance)
@@ -515,7 +610,7 @@ public class CameraManager : MMSingleton<CameraManager>
         {
             foreach (var player in LevelManager.Instance.Players)
             {
-                if (player != null)
+                if (player != null && player.GetComponent<CharacterProvider>() == null)
                 {
                     // Disable character movement abilities
                     var movementAbility = player.FindAbility<CharacterMovement>();
@@ -540,7 +635,7 @@ public class CameraManager : MMSingleton<CameraManager>
         }
 
         Debug.Log(
-            "[CameraManager] Free Camera Mode ACTIVE - WASD to move, Middle Mouse to drag, F4 to switch to Character Mode");
+            "[CameraManager] Free Camera Mode ACTIVE - WASD to move, Middle Mouse to drag, Q/E to turn, F4 to switch to Character Mode");
     }
 
     /// <summary>
@@ -570,18 +665,14 @@ public class CameraManager : MMSingleton<CameraManager>
             {
                 EnableCharacterAbilities(player);
 
-                // Set camera to follow character
-                MMCameraEvent.Trigger(MMCameraEventTypes.SetTargetCharacter, player);
-                MMCameraEvent.Trigger(MMCameraEventTypes.StartFollowing);
+                _followedCharacter = player.transform;
 
                 Debug.Log(
                     "[CameraManager] Character Mode ACTIVE - Control character with TopDown Engine, F4 to switch to Free Camera");
+                return;
             }
         }
-        else
-        {
-            Debug.LogWarning("[CameraManager] No player found for character mode!");
-        }
+        SetMode(CameraMode.FreeCamera);
     }
 
     private bool TryEnableCoordinatorCharacterMode()
@@ -592,23 +683,14 @@ public class CameraManager : MMSingleton<CameraManager>
         }
 
         CharactersCoordinator coordinator = CharactersCoordinator.Instance;
-        CharacterProvider provider = null;
+        CharacterProvider provider = coordinator.CurrentPlayer != null ? coordinator.CurrentPlayer : coordinator.LastControlledPlayer;
 
-        if (coordinator.TryRestoreLastControlled(out CharacterProvider restoredProvider))
+        if (provider == null || !provider.CanBeControlled)
         {
-            provider = restoredProvider;
-        }
-
-        if (provider == null)
-        {
-            provider = coordinator.CurrentPlayer;
-        }
-
-        if (provider == null)
-        {
+            provider = null;
             foreach (CharacterProvider candidate in coordinator.AllCharacters)
             {
-                if (candidate != null)
+                if (candidate != null && candidate.CanBeControlled)
                 {
                     provider = candidate;
                     break;
@@ -621,12 +703,11 @@ public class CameraManager : MMSingleton<CameraManager>
             return false;
         }
 
-        coordinator.SetPlayer(provider);
+        if (coordinator.CurrentPlayer != provider) coordinator.SetPlayer(provider);
 
         Character character = provider.ControlledCharacter;
         EnableCharacterAbilities(character);
-        MMCameraEvent.Trigger(MMCameraEventTypes.SetTargetCharacter, character);
-        MMCameraEvent.Trigger(MMCameraEventTypes.StartFollowing);
+        _followedCharacter = character.transform;
 
         Debug.Log($"[CameraManager] Character Mode ACTIVE - Control character: {character.name}");
         return true;
@@ -642,7 +723,11 @@ public class CameraManager : MMSingleton<CameraManager>
         var characterAbilities = character.GetComponents<CharacterAbility>();
         foreach (var ability in characterAbilities)
         {
-            ability.enabled = true;
+            // Only what the free camera turns off. Pause and time control are off in the prefab: the game has neither.
+            if (ability is CharacterMovement || ability is CharacterOrientation3D || ability is CharacterOrientation2D)
+            {
+                ability.enabled = true;
+            }
         }
 
         var movementAbility = character.FindAbility<CharacterMovement>();
@@ -654,31 +739,47 @@ public class CameraManager : MMSingleton<CameraManager>
     }
 
     /// <summary>
-    /// LateUpdate to manually move camera to follow invisible target in free camera mode
+    /// LateUpdate places the camera behind the invisible target on the current view side
     /// </summary>
     private void LateUpdate()
     {
-        if (CurrentMode == CameraMode.FreeCamera && _invisibleTarget != null && mainCamera != null)
-        {
-            // Move camera to follow invisible target (keep same Y offset)
-            Vector3 targetPos = _invisibleTarget.transform.position;
-            Vector3 currentPos = mainCamera.transform.position;
-            Vector3 desiredPos = new Vector3(targetPos.x, currentPos.y, targetPos.z);
+        if (_invisibleTarget == null || mainCamera == null) return;
 
-            if (smoothFreeCameraMovement)
-            {
-                mainCamera.transform.position = Vector3.SmoothDamp(
-                    currentPos,
-                    desiredPos,
-                    ref _freeCameraVelocity,
-                    freeCameraSmoothTime);
-            }
-            else
-            {
-                _freeCameraVelocity = Vector3.zero;
-                mainCamera.transform.position = desiredPos;
-            }
+        if (CurrentMode == CameraMode.CharacterFollow) FollowCharacter();
+
+        Vector3 target = _invisibleTarget.transform.position;
+        float smoothTime = smoothFreeCameraMovement ? freeCameraSmoothTime * GameSettings.Current.CameraSmoothness : 0f;
+        _focus = smoothTime > 0.001f
+            ? Vector3.SmoothDamp(_focus, target, ref _focusVelocity, smoothTime, Mathf.Infinity, Time.unscaledDeltaTime)
+            : target;
+        _yaw = Mathf.MoveTowardsAngle(_yaw, ViewSide * 90f, turnSpeed * Time.unscaledDeltaTime);
+
+        Quaternion rotation = Quaternion.Euler(pitch, _yaw, 0f);
+        mainCamera.transform.SetPositionAndRotation(_focus - rotation * Vector3.forward * distance, rotation);
+        if (viewLight != null)
+        {
+            viewLight.transform.rotation = Quaternion.Euler(viewLight.transform.eulerAngles.x, _yaw, 0f);
         }
+    }
+
+    private void FollowCharacter()
+    {
+        _shown = null; // the camera stays with the unit now and after the return to the strategy
+
+        // The controlled character can be switched by a click without leaving this mode.
+        if (CharactersCoordinator.HasInstance && CharactersCoordinator.Instance.CurrentPlayer != null)
+        {
+            _followedCharacter = CharactersCoordinator.Instance.CurrentPlayer.transform;
+        }
+
+        if (_followedCharacter == null || !_followedCharacter.gameObject.activeInHierarchy)
+        {
+            SetMode(CameraMode.FreeCamera); // the character has died or has left the scene
+            return;
+        }
+
+        Vector3 position = _followedCharacter.position;
+        _invisibleTarget.transform.position = new Vector3(position.x, 0f, position.z);
     }
 
     /// <summary>
@@ -696,8 +797,9 @@ public class CameraManager : MMSingleton<CameraManager>
     {
         if (_invisibleTarget != null)
         {
-            _invisibleTarget.transform.position = position;
-            _freeCameraVelocity = Vector3.zero;
+            _invisibleTarget.transform.position = _focus = position;
+            _focusVelocity = Vector3.zero;
+            _shown = null;
         }
     }
 

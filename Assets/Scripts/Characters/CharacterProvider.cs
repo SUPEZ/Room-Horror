@@ -2,7 +2,6 @@ using UnityEngine;
 using MoreMountains.TopDownEngine;
 using MoreMountains.Tools;
 using MoreMountains.Feedbacks;
-using UnityEngine.EventSystems;
 
 /// <summary>
 /// Component to easily switch a Character between Player and AI control at runtime.
@@ -23,6 +22,9 @@ public class CharacterProvider : MonoBehaviour
     protected AIBrain _brain;
 
     public Character ControlledCharacter => _character;
+
+    public bool CanBeControlled => isActiveAndEnabled && _character != null
+        && (!_character.CharacterHealth || _character.CharacterHealth.CurrentHealth > 0);
 
     protected virtual void Awake()
     {
@@ -69,6 +71,8 @@ public class CharacterProvider : MonoBehaviour
     {
         if (newType == Character.CharacterTypes.Player)
         {
+            GetComponent<SquadOrderRunner>()?.CancelOrder();
+            GetComponent<CharacterGatherer>()?.CancelCurrentTask();
             _character.CharacterType = Character.CharacterTypes.Player;
             _character.SetPlayerID(PlayerID);
             _character.SetInputManager();
@@ -113,33 +117,11 @@ public class CharacterProvider : MonoBehaviour
     }
 
     /// <summary>
-    /// Allows to click on the character to take control of it. 
-    /// Requires a collider on this object or its children and Mouse Events enabled (Physics Raycaster on Camera).
-    /// </summary>
-    protected virtual void OnMouseDown()
-    {
-        if (!CanTakeControlFromCurrentMode())
-        {
-            return;
-        }
-
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-        {
-            return;
-        }
-
-        if (_character.CharacterType == Character.CharacterTypes.AI)
-        {
-            TakeControl();
-        }
-    }
-
-    /// <summary>
     /// Public method to take control of this specific character, turning all other Players into AIs.
     /// </summary>
     public virtual void TakeControl()
     {
-        if (_character != null && _character.CharacterType == Character.CharacterTypes.Player)
+        if (!CanBeControlled)
         {
             return;
         }
@@ -174,22 +156,4 @@ public class CharacterProvider : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Allows taking control only when free-camera tools are not actively using left click.
-    /// </summary>
-    protected virtual bool CanTakeControlFromCurrentMode()
-    {
-        if (!CameraManager.HasInstance || CameraManager.Instance.CurrentMode != CameraManager.CameraMode.FreeCamera)
-        {
-            return true;
-        }
-
-        var stateMachine = CameraManager.Instance.stateMachine;
-        if (stateMachine == null)
-        {
-            return true;
-        }
-
-        return stateMachine.CurrentState == FreeCameraStateMachine.FreeCameraState.None;
-    }
 }

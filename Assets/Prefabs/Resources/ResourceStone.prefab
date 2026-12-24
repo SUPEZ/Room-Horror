@@ -63,6 +63,8 @@ MeshRenderer:
   m_RayTracingAccelStructBuildFlagsOverride: 0
   m_RayTracingAccelStructBuildFlags: 1
   m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
@@ -84,9 +86,11 @@ MeshRenderer:
   m_AutoUVMaxDistance: 0.5
   m_AutoUVMaxAngle: 89
   m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 0
+  m_MaskInteraction: 0
   m_AdditionalVertexStreams: {fileID: 0}
 --- !u!65 &8730639893354220703
 BoxCollider:
@@ -139,10 +143,10 @@ MonoBehaviour:
   _drawSlotLabels: 0
   _approachSlots:
   - _index: 0
-    _localPosition: {x: 1.5, y: -0.36333764, z: 0}
+    _localPosition: {x: 1.5, y: 0, z: 0}
   - _index: 1
-    _localPosition: {x: 0, y: -0.36333764, z: 1.5}
+    _localPosition: {x: 0, y: 0, z: 1.5}
   - _index: 2
-    _localPosition: {x: -1.5, y: -0.36333764, z: 0}
+    _localPosition: {x: -1.5, y: 0, z: 0}
   - _index: 3
-    _localPosition: {x: 0, y: -0.36333764, z: -1.5}
+    _localPosition: {x: 0, y: 0, z: -1.5}

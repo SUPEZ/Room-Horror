@@ -83,6 +83,13 @@ namespace GameResources
             ClearAllReservations();
         }
 
+        /// <summary>What was left here when the game was saved.</summary>
+        public void Restore(int amount)
+        {
+            _currentAmount = Mathf.Max(0, amount);
+            if (IsDepleted && _deactivateWhenDepleted) gameObject.SetActive(false);
+        }
+
         public void ApplyInitialSprite()
         {
             EnsureSpriteRenderer();
@@ -207,9 +214,10 @@ namespace GameResources
             return true;
         }
 
-        public bool TryGatherCycle(out int gatheredAmount)
+        /// <summary>Gives no more than the worker can still carry.</summary>
+        public bool TryGatherCycle(int freeSpace, out int gatheredAmount)
         {
-            return TryGather(_yieldPerCycle, out gatheredAmount);
+            return TryGather(Mathf.Min(_yieldPerCycle, freeSpace), out gatheredAmount);
         }
 
         public bool TryGather(int requestedAmount, out int gatheredAmount)
@@ -301,10 +309,13 @@ namespace GameResources
 
             RegenerateApproachSlots();
 
+#if UNITY_EDITOR
             if (!Application.isPlaying)
             {
-                ApplyInitialSprite();
+                UnityEditor.EditorApplication.delayCall -= ApplyInitialSpriteInEditor;
+                UnityEditor.EditorApplication.delayCall += ApplyInitialSpriteInEditor;
             }
+#endif
         }
 
         private void EnsureSpriteRenderer()
@@ -335,6 +346,20 @@ namespace GameResources
         }
 
 #if UNITY_EDITOR
+        private void ApplyInitialSpriteInEditor()
+        {
+            if (this == null || Application.isPlaying)
+            {
+                return;
+            }
+
+            ApplyInitialSprite();
+            if (_spriteRenderer != null)
+            {
+                UnityEditor.EditorUtility.SetDirty(_spriteRenderer);
+            }
+        }
+
         private void AddSpriteRendererInEditor()
         {
             if (this == null || _spriteRenderer != null)

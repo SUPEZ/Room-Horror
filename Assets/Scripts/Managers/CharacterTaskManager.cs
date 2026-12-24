@@ -111,7 +111,7 @@ public class CharacterTaskManager : MMSingleton<CharacterTaskManager>
 
     public bool TryAssignGatherTask(CharacterRoleProfile character, ResourceNode resourceNode)
     {
-        if (!CanAssignGatherTask(character, resourceNode, character != null ? character.Role : CharacterRoleType.None))
+        if (!CanAssignGatherTask(character, resourceNode, character != null ? character.Role : CharacterRoleType.None, true))
         {
             return false;
         }
@@ -208,7 +208,7 @@ public class CharacterTaskManager : MMSingleton<CharacterTaskManager>
         return profile;
     }
 
-    private bool CanAssignGatherTask(CharacterRoleProfile character, ResourceNode resourceNode, CharacterRoleType requiredRole)
+    private bool CanAssignGatherTask(CharacterRoleProfile character, ResourceNode resourceNode, CharacterRoleType requiredRole, bool allowReplacement = false)
     {
         if (character == null || resourceNode == null)
         {
@@ -230,7 +230,7 @@ public class CharacterTaskManager : MMSingleton<CharacterTaskManager>
             return false;
         }
 
-        if (character.HasActiveTask)
+        if (character.HasActiveTask && !allowReplacement)
         {
             return false;
         }

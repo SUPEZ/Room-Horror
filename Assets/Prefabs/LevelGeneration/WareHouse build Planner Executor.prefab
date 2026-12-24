@@ -11,6 +11,9 @@ GameObject:
   - component: {fileID: 826272960581963767}
   - component: {fileID: 1087594750624910625}
   - component: {fileID: 640001234567890123}
+  - component: {fileID: 2290968547205802548}
+  - component: {fileID: 2320955951506627563}
+  - component: {fileID: 3496961045661771904}
   m_Layer: 0
   m_Name: WareHouse build Planner Executor
   m_TagString: Untagged
@@ -812,17 +815,48 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 75efb7b03e964663ab2ba043612ad1f9, type: 3}
-  m_Name:
-  m_EditorClassIdentifier:
+  m_Name: 
+  m_EditorClassIdentifier: 
   _executor: {fileID: 1087594750624910625}
   _generateMainRoomOnStart: 1
   _mainRoomPlannerName: DungeonMasterRoom
-  _corridorPlannerName: SideCorridor
-  _resourceRoomPlannerName: ResourceRoomWareHouse
-  _corridorSideVariableName: Corridor Side
   _selectedCorridorSide: 0
+  _distanceToBoss: 15
   _doorInstructionId: 1
   _corridorClearInstructionId: 0
+  _doorPrefab: {fileID: 3230716632533337444, guid: 8f0a25ab887092d4db719947db8b22e1, type: 3}
+  _lampPrefab: {fileID: 2127125550859983813, guid: 78b3afddd8c7678468d4058cc982874c, type: 3}
+  _lampColours:
+    serializedVersion: 2
+    key0: {r: 1, g: 0.9, b: 0.7, a: 1}
+    key1: {r: 1, g: 0.93, b: 0.76, a: 1}
+    key2: {r: 0.7, g: 1, b: 0.84, a: 0}
+    key3: {r: 0.62, g: 0.86, b: 1, a: 0}
+    key4: {r: 0, g: 0, b: 0, a: 0}
+    key5: {r: 0, g: 0, b: 0, a: 0}
+    key6: {r: 0, g: 0, b: 0, a: 0}
+    key7: {r: 0, g: 0, b: 0, a: 0}
+    ctime0: 0
+    ctime1: 9830
+    ctime2: 32768
+    ctime3: 65535
+    ctime4: 0
+    ctime5: 0
+    ctime6: 0
+    ctime7: 0
+    atime0: 0
+    atime1: 65535
+    atime2: 0
+    atime3: 0
+    atime4: 0
+    atime5: 0
+    atime6: 0
+    atime7: 0
+    m_Mode: 0
+    m_ColorSpace: -1
+    m_NumColorKeys: 4
+    m_NumAlphaKeys: 2
+  _bossLampColour: {r: 1, g: 0.34, b: 0.26, a: 1}
   _rebuildNavMeshAfterEachStage: 1
   _navMeshRebuildDelay: 0.15
   _navMeshSurfaces: []
@@ -838,5 +872,57 @@ MonoBehaviour:
   _state: 0
   _verboseLogs: 0
   GenerateMainRoomButton: 0
-  BuildExpansionButton: 0
+  BuildRoundButton: 0
   ClearGeneratedButton: 0
+--- !u!114 &2290968547205802548
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8239458908712324118}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4afe412dfa617a24d880110c1ec98f5b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WorldLook
+  _fromAbove: {r: 0.22, g: 0.2, b: 0.29, a: 1}
+  _fromSides: {r: 0.21, g: 0.16, b: 0.22, a: 1}
+  _fromBelow: {r: 0.12, g: 0.08, b: 0.1, a: 1}
+  _void: {r: 0.03, g: 0.025, b: 0.05, a: 1}
+  _spriteColour: {r: 1, g: 0.95, b: 0.88, a: 1}
+  _spriteIntensity: 0.5
+  _spriteAngle: {x: 42, y: 28}
+  _profile: {fileID: 11400000, guid: 634d4ace171014741bafb7368698636a, type: 2}
+--- !u!114 &2320955951506627563
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8239458908712324118}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 24112cc9d781f4d478406950348738d1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FogOfWar
+  _material: {fileID: 2100000, guid: d7310e639145c584bb656e48fb5f5d2f, type: 2}
+--- !u!114 &3496961045661771904
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8239458908712324118}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 44e5516cbe4537d4cac5e43b8d234c39, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RoundContents
+  _nodes:
+  - {fileID: 3288410224949376824, guid: c6c3d51ac9469234d83845c43218bfcd, type: 3}
+  - {fileID: 3288410224949376824, guid: b6ac0b4b7d334784b70a31cdb7016b30, type: 3}
+  - {fileID: 9121018982153900861, guid: 0c50a057032d291458e335a97a9f3232, type: 3}
+  _blueprint: {fileID: 8061674016024589635, guid: 7a638a8edc37fc043940b79b7a96e3aa, type: 3}
+  _map: {fileID: 1676265916017314560, guid: bc730ec60f516fd4caff736ab5b63f8c, type: 3}
+  _captive: {fileID: 5002855250415561373, guid: 60de2ba26965501488f21eec94bd0f9a, type: 3}

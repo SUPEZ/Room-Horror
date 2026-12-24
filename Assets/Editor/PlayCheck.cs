@@ -1,0 +1,144 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+/// <summary>
+/// What the Play Mode checks share. A check calls Start from its Run method and Resume from its static constructor:
+/// entering Play Mode reloads the domain, so only SessionState knows that the check was asked for.
+/// </summary>
+public static class PlayCheck
+{
+    private static string s_name;
+    private static int s_slot;
+    private static int s_errors;
+
+    private sealed class Runner : MonoBehaviour
+    {
+        public float Speed = 1f;
+
+        private void LateUpdate()
+        {
+            if (Speed != 1f) Time.timeScale = Speed;
+        }
+    }
+
+    /// <param name="prepare">Fills the save slot of the check, without it the check starts a new game.</param>
+    public static void Start(string name, int slot, Action<SaveSlot> prepare = null)
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+        if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+
+        SaveSlot.Delete(slot);
+        if (prepare != null)
+        {
+            SaveSlot.Open(slot, false);
+            prepare(SaveSlot.Current);
+            SaveSlot.Current.Save();
+        }
+
+        EditorSceneManager.OpenScene("Assets/Scenes/MainHideoutScene3D.unity");
+        SessionState.SetBool(name, true);
+        EditorApplication.EnterPlaymode();
+    }
+
+    public static void Resume(string name, int slot, IEnumerator check, float speed = 1f)
+    {
+        if (!SessionState.GetBool(name, false) || !EditorApplication.isPlayingOrWillChangePlaymode) return;
+
+        s_name = name;
+        s_slot = slot;
+        // Before the scene awakes: the check must not touch the player's slots.
+        SaveSlot.Open(slot, false);
+        Application.logMessageReceived += (_, __, type) => { if (type == LogType.Error || type == LogType.Exception) s_errors++; };
+        EditorApplication.playModeStateChanged += state =>
+        {
+            if (state != PlayModeStateChange.EnteredPlayMode) return;
+            SessionState.SetBool(name, false);
+            var runner = new GameObject(name).AddComponent<Runner>();
+            runner.Speed = speed;
+            Object.DontDestroyOnLoad(runner.gameObject);
+            runner.StartCoroutine(Guard(check));
+        };
+    }
+
+    /// <summary>The first step of every check: the base is ready, the player's settings are out of the way.</summary>
+    public static IEnumerator AtBase()
+    {
+        yield return Until(() => RoundManager.Instance.State == RoundManager.RoundState.AtBase, 30f, "the base is not ready");
+        GameSettings.UseTemporary();
+    }
+
+    public static IEnumerator Wait(float gameSeconds)
+    {
+        float end = Time.time + gameSeconds;
+        while (Time.time < end) yield return null;
+    }
+
+    public static IEnumerator Until(Func<bool> condition, float gameSeconds, string problem) => Until(condition, gameSeconds, () => problem);
+
+    public static IEnumerator Until(Func<bool> condition, float gameSeconds, Func<string> problem)
+    {
+        float end = Time.time + gameSeconds;
+        while (!condition())
+        {
+            Require(Time.time < end, $"After {gameSeconds} s {problem()}");
+            yield return null;
+        }
+    }
+
+    /// <summary>The step before has caused one error in the log on purpose.</summary>
+    public static void ExpectError()
+    {
+        Require(s_errors > 0, "The log has no error");
+        s_errors--;
+    }
+
+    public static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException($"[{s_name}] {message}");
+    }
+
+    /// <summary>Runs nested coroutines by hand: an exception inside a coroutine of Unity would only stop it silently.</summary>
+    private static IEnumerator Guard(IEnumerator check)
+    {
+        float started = Time.realtimeSinceStartup;
+        var stack = new Stack<IEnumerator>();
+        stack.Push(check);
+        while (stack.Count > 0)
+        {
+            object current = null;
+            bool more;
+            try
+            {
+                more = stack.Peek().MoveNext();
+                if (more) current = stack.Peek().Current;
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                Finish(1);
+                yield break;
+            }
+
+            if (!more) stack.Pop();
+            else if (current is IEnumerator nested) stack.Push(nested);
+            else yield return current;
+        }
+
+        if (s_errors == 0) Debug.Log($"[{s_name}] passed in {Time.realtimeSinceStartup - started:0} s");
+        else Debug.LogError($"[{s_name}] everything was done, but the log has {s_errors} errors");
+        Finish(s_errors == 0 ? 0 : 1);
+    }
+
+    private static void Finish(int result)
+    {
+        Object.DestroyImmediate(RoundManager.Instance); // it saves the slot on exit
+        SaveSlot.Delete(s_slot);
+        if (Application.isBatchMode) EditorApplication.Exit(result);
+        else EditorApplication.ExitPlaymode();
+    }
+}

@@ -1,4 +1,19 @@
-# 📚 Documentation Index - TopDown Strategy
+# 📚 Documentation Index - Room-Horror
+
+## С чего начать (актуально, 24.12.2026)
+
+| Что нужно | Где |
+|---|---|
+| Правила проекта и порядок работы | [../CLAUDE.md](../CLAUDE.md) |
+| Что есть в проекте: папки, код, пакеты | [project.md](project.md) |
+| Как система должна себя вести | [specs/](specs/README.md) — главный источник правды |
+| Как работают несколько агентов | [orchestration.md](orchestration.md) |
+| Числа баланса и таблицы сложности | [game-loop-and-difficulty.md](game-loop-and-difficulty.md) |
+| Чужие репозитории и статьи по жанру | [repos-and-specs.md](repos-and-specs.md) |
+
+**Документы `md`, написанные в начале 2026 года, во многом устарели.** Исключение — `game-loop-and-difficulty.md` (декабрь 2026). Верь коду и спекам. Разделы ниже старые: что в них верно, оставлено, остальное сверяй с кодом.
+
+---
 
 ## 🎯 Start Here
 
@@ -18,6 +33,7 @@
 
 | File | Purpose | Length | Audience |
 |------|---------|--------|----------|
+| **[game-loop-and-difficulty.md](game-loop-and-difficulty.md)** | Game loop, economy, difficulty (in Russian, Dec 2026) | Short | Everyone |
 | **QUICK-START.md** | 5-min setup + controls | Short | Everyone |
 | **architecture.md** | Full system docs + API | Long | Developers |
 | **system-diagram.md** | Visual diagrams | Medium | Developers/PMs |

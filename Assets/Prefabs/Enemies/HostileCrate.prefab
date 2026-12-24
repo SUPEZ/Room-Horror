@@ -1,0 +1,243 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1001 &1478816701673952280
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 556233564913325529, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: BrainActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2092889021269161489, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: ForegroundColor.key0.g
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2092889021269161489, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: ForegroundColor.key0.r
+      value: 0.83137256
+      objectReference: {fileID: 0}
+    - target: {fileID: 2092889021269161489, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: ForegroundColor.key1.g
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2092889021269161489, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: ForegroundColor.key1.r
+      value: 0.83137256
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -3
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3614526452084489518, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3762122493813190000, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Layer
+      value: 13
+      objectReference: {fileID: 0}
+    - target: {fileID: 4552697142924191617, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Layer
+      value: 13
+      objectReference: {fileID: 0}
+    - target: {fileID: 5259244984235488600, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: WalkSpeed
+      value: 5
+      objectReference: {fileID: 0}
+    - target: {fileID: 5610434742490525635, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Layer
+      value: 13
+      objectReference: {fileID: 0}
+    - target: {fileID: 6495863948932463087, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Color.b
+      value: 0.04
+      objectReference: {fileID: 0}
+    - target: {fileID: 6495863948932463087, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Color.g
+      value: 0.08
+      objectReference: {fileID: 0}
+    - target: {fileID: 6495863948932463087, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Color.r
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Name
+      value: HostileCrate
+      objectReference: {fileID: 0}
+    - target: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Layer
+      value: 13
+      objectReference: {fileID: 0}
+    - target: {fileID: 7037112765181099955, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: InitialHealth
+      value: 30
+      objectReference: {fileID: 0}
+    - target: {fileID: 7037112765181099955, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: MaximumHealth
+      value: 30
+      objectReference: {fileID: 0}
+    - target: {fileID: 7765395059911463698, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Color.b
+      value: 0.36
+      objectReference: {fileID: 0}
+    - target: {fileID: 7765395059911463698, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Color.g
+      value: 0.42
+      objectReference: {fileID: 0}
+    - target: {fileID: 8247602714477764501, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      propertyPath: m_Layer
+      value: 13
+      objectReference: {fileID: 0}
+    m_RemovedComponents:
+    - {fileID: 8269065339529329042, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1291044633973003398}
+    - targetCorrespondingSourceObject: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 7597600773658621117}
+    - targetCorrespondingSourceObject: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2286519258084305139}
+  m_SourcePrefab: {fileID: 100100000, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+--- !u!1 &8395751230995605031 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+  m_PrefabInstance: {fileID: 1478816701673952280}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1291044633973003398
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8395751230995605031}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a07c6668aa55403790d27b575279549, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: MoreMountains.TopDownEngine::MoreMountains.TopDownEngine.CharacterHandleWeapon
+  AbilityStartSfx: {fileID: 0}
+  AbilityInProgressSfx: {fileID: 0}
+  AbilityStopSfx: {fileID: 0}
+  AbilityStartFeedbacks: {fileID: 0}
+  AbilityStopFeedbacks: {fileID: 0}
+  AbilityPermitted: 1
+  BlockingMovementStates: 
+  BlockingConditionStates: 
+  BlockingWeaponStates: 
+  InitialWeapon: {fileID: 114594623923584052, guid: b20892ec58444e8994f72a9464c1fbb0, type: 3}
+  CanPickupWeapons: 1
+  WeaponUseFeedback: {fileID: 0}
+  WeaponAttachment: {fileID: 0}
+  ProjectileSpawn: {fileID: 0}
+  AutomaticallyBindAnimator: 1
+  AmmoDisplayID: 0
+  AutoIK: 1
+  ContinuousPress: 0
+  GettingHitInterruptsAttack: 0
+  UseSecondaryAxisThresholdToShoot: 0
+  ForceWeaponAimControl: 0
+  ForcedWeaponAimControl: 1
+  ForceAlwaysShoot: 0
+  BufferInput: 0
+  NewInputExtendsBuffer: 0
+  MaximumBufferDuration: 0.25
+  RequiresPerfectTile: 0
+  CurrentWeapon: {fileID: 0}
+--- !u!114 &7597600773658621117
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8395751230995605031}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 443ebf149b5f47147a1076bea95f5134, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: MoreMountains.TopDownEngine::MoreMountains.TopDownEngine.CharacterPathfinder3D
+  AbilityStartSfx: {fileID: 0}
+  AbilityInProgressSfx: {fileID: 0}
+  AbilityStopSfx: {fileID: 0}
+  AbilityStartFeedbacks: {fileID: 0}
+  AbilityStopFeedbacks: {fileID: 0}
+  AbilityPermitted: 1
+  BlockingMovementStates: 
+  BlockingConditionStates: 
+  BlockingWeaponStates: 
+  Target: {fileID: 0}
+  ShouldMoveToTarget: 1
+  AreaMask: -1
+  DistanceToWaypointThreshold: 1
+  ClosestPointThreshold: 3
+  MinimumDelayBeforePollingNavmesh: 0.1
+  PathRefreshMode: 0
+  RefreshSpeedThreshold: 1
+  RefreshInterval: 2
+  DebugDrawPath: 0
+  Waypoints: []
+  TargetPositionSet: 0
+  TargetPosition: {x: 0, y: 0, z: 0}
+  NextWaypointIndex: 0
+  NextWaypointDirection: {x: 0, y: 0, z: 0}
+  DistanceToNextWaypoint: 0
+  DebugTargetTransform: {fileID: 0}
+  DebugSetTargetTransformAsDestinationBtn: 0
+  DebugTargetPosition: {x: 0, y: 0, z: 0}
+  DebugSetTargetPositionAsDestinationBtn: 0
+  StopPathfindingBtn: 0
+  CleanTargetBtn: 0
+--- !u!114 &2286519258084305139
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8395751230995605031}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 01bbe6a025ac4f8fa5a33c077572acf8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::SquadOrderRunner
+  _damage: 4
+  _sightRadius: 8

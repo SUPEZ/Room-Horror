@@ -22,6 +22,7 @@ namespace LevelGeneration
         [SerializeField, Range(0f, 180f)] private float angleTolerance = 45f;
 
         private Orientation currentOrientation = Orientation.None;
+        private Vector3 seenView;
 
         private void Awake()
         {
@@ -42,7 +43,15 @@ namespace LevelGeneration
                 return;
             }
 
-            var camFlat = Vector3.ProjectOnPlane(mainCamera.transform.forward, Vector3.up);
+            // A long round has over a thousand walls. They never turn, only the camera does.
+            var view = mainCamera.transform.forward;
+            if (view == seenView)
+            {
+                return;
+            }
+
+            seenView = view;
+            var camFlat = Vector3.ProjectOnPlane(view, Vector3.up);
             var selfFlat = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
 
             if (camFlat.sqrMagnitude <= Mathf.Epsilon || selfFlat.sqrMagnitude <= Mathf.Epsilon)
@@ -76,16 +85,17 @@ namespace LevelGeneration
 
         private void SetOrientation(Orientation orientation)
         {
+            // Every frame while the camera turns: two of the parts may be one object, setting them again turns it off and on.
+            if (currentOrientation == orientation)
+            {
+                return;
+            }
+
             bool same = orientation == Orientation.SameDirection;
             bool opposite = orientation == Orientation.OppositeDirection;
             bool perpendicular = orientation == Orientation.Perpendicular;
 
             SetActiveStates(same, opposite, perpendicular);
-
-            if (currentOrientation == orientation)
-            {
-                return;
-            }
 
             currentOrientation = orientation;
             OrientationChanged?.Invoke(currentOrientation);

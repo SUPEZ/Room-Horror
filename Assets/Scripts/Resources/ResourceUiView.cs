@@ -34,6 +34,7 @@ namespace GameResources
         private void OnEnable()
         {
             TryBindResourcesManager();
+            Loc.Changed += ApplyData;
             Refresh();
         }
 
@@ -45,6 +46,7 @@ namespace GameResources
 
         private void OnDisable()
         {
+            Loc.Changed -= ApplyData;
             UnbindResourcesManager();
         }
 
@@ -85,9 +87,9 @@ namespace GameResources
         public void RefreshAmount()
         {
             int amount = _fallbackAmount;
-            if (_updateAmountFromManager && CollectedResourcesManager.HasInstance)
+            if (_resourcesManager != null)
             {
-                amount = CollectedResourcesManager.Instance.GetAmount(_resourceType);
+                amount = _resourcesManager.GetAmount(_resourceType);
             }
 
             SetAmount(amount);
@@ -121,7 +123,7 @@ namespace GameResources
 
             if (_displayNameText != null)
             {
-                _displayNameText.text = displayName;
+                _displayNameText.text = Loc.T(displayName);
                 ResizeDisplayNameWidth();
             }
         }
@@ -171,11 +173,12 @@ namespace GameResources
 
         private void TryBindResourcesManager()
         {
-            if (!_updateAmountFromManager || _resourcesManager != null || !CollectedResourcesManager.HasInstance)
+            if (!_updateAmountFromManager || _resourcesManager != null)
             {
                 return;
             }
 
+            // Instance, not HasInstance: the manager may not have been asked for yet, and then the amount would stay at zero.
             _resourcesManager = CollectedResourcesManager.Instance;
             _resourcesManager.ResourceAmountChanged += OnResourceAmountChanged;
         }

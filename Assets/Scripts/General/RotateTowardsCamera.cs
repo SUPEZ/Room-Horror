@@ -1,7 +1,10 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
+/// <summary>
+/// Turns a 2D sprite to the camera. The camera is orthographic, so all sprites take its direction, not the direction
+/// to its position: that one differs across the screen, and sprites, their lights and shadows moved while the camera panned.
+/// </summary>
+[DefaultExecutionOrder(100)] // after CameraManager has turned the camera
 public class RotateTowardsCamera : MonoBehaviour
 {
     private Vector3 _initialEulerAngles;
@@ -30,15 +33,18 @@ public class RotateTowardsCamera : MonoBehaviour
     private void Awake()
     {
         _initialEulerAngles = transform.eulerAngles;
+        // Whatever turns to the camera is a 2D sprite, it gets the light of sprites.
+        foreach (SpriteRenderer sprite in GetComponentsInChildren<SpriteRenderer>(true)) sprite.renderingLayerMask |= WorldLook.SpriteLayer;
+        if (!TryGetComponent(out LampShadowCaster _)) gameObject.AddComponent<LampShadowCaster>();
     }
 
-    void Update()
+    private void LateUpdate()
     {
-        if (Camera.main != null)
+        Camera mainCamera = Camera.main;
+        if (mainCamera != null)
         {
-            Vector3 rotation = Quaternion.LookRotation(Reverse ? 
-                (Camera.main.transform.position - transform.position) : 
-                (transform.position - Camera.main.transform.position)).eulerAngles;
+            Vector3 forward = mainCamera.transform.forward;
+            Vector3 rotation = Quaternion.LookRotation(Reverse ? -forward : forward).eulerAngles;
 
             if (LimitX)
                 rotation.x = 0f;

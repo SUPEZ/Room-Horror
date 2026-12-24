@@ -1,0 +1,349 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c0c063d537034b5cadecc15001023ba8, type: 3}
+  m_Name: CardboardUpgrades
+  m_EditorClassIdentifier: Assembly-CSharp::UpgradeTree
+  Race: 0
+  Nodes:
+  - Type: 0
+    Title: "\u041F\u043B\u043E\u0442\u043D\u044B\u0439 \u043A\u0430\u0440\u0442\u043E\u043D"
+    Effect: "+{0} \u043A \u0437\u0434\u043E\u0440\u043E\u0432\u044C\u044E \u0432\u0441\u0435\u0433\u043E
+      \u043F\u043B\u0435\u043C\u0435\u043D\u0438"
+    Icon: {fileID: -898973988, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -1.8, y: -0.5}
+    After: 
+    Points: 1
+    Price:
+      Cardboard: 60
+      Iron: 0
+      Circuits: 0
+    Value: 20
+  - Type: 1
+    Title: "\u041A\u0440\u0435\u043F\u043A\u0438\u0435 \u0440\u0443\u043A\u0438"
+    Effect: "\u0440\u0430\u0431\u043E\u0447\u0438\u0439 \u043D\u0435\u0441\u0451\u0442
+      \u043D\u0430 {0} \u0431\u043E\u043B\u044C\u0448\u0435"
+    Icon: {fileID: 1065914579, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -3.4, y: 0.7}
+    After: 00000000
+    Points: 1
+    Price:
+      Cardboard: 80
+      Iron: 0
+      Circuits: 0
+    Value: 10
+  - Type: 2
+    Title: "\u041B\u043E\u0432\u043A\u0438\u0435 \u043F\u0430\u043B\u044C\u0446\u044B"
+    Effect: "\u0440\u0430\u0431\u043E\u0447\u0438\u0439 \u0434\u043E\u0431\u044B\u0432\u0430\u0435\u0442
+      \u043D\u0430 {0} % \u0431\u044B\u0441\u0442\u0440\u0435\u0435"
+    Icon: {fileID: 1471060670, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -5, y: 1.3}
+    After: 01000000
+    Points: 2
+    Price:
+      Cardboard: 140
+      Iron: 30
+      Circuits: 0
+    Value: 30
+  - Type: 3
+    Title: "\u0417\u0430\u043A\u0430\u043B\u043A\u0430 \u0432\u043E\u0438\u043D\u043E\u0432"
+    Effect: "\u0432\u043E\u0438\u043D \u0431\u044C\u0451\u0442 \u043D\u0430 {0} %
+      \u0441\u0438\u043B\u044C\u043D\u0435\u0435"
+    Icon: {fileID: 287049691, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -3.6, y: -0.7}
+    After: 00000000
+    Points: 1
+    Price:
+      Cardboard: 80
+      Iron: 20
+      Circuits: 0
+    Value: 30
+  - Type: 4
+    Title: "\u0411\u0440\u043E\u043D\u0435\u0432\u043E\u0439"
+    Effect: "\u043D\u043E\u0432\u044B\u0439 \u0441\u043E\u043F\u043B\u0435\u043C\u0435\u043D\u043D\u0438\u043A:
+      \u0432\u0434\u0432\u043E\u0435 \u043A\u0440\u0435\u043F\u0447\u0435 \u0434\u0440\u0443\u0433\u0438\u0445,
+      \u043D\u043E \u043C\u0435\u0434\u043B\u0435\u043D\u043D\u044B\u0439"
+    Icon: {fileID: 1906851863, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 1
+    Place: {x: -5.2, y: -0.7}
+    After: 03000000
+    Points: 2
+    Price:
+      Cardboard: 160
+      Iron: 60
+      Circuits: 0
+    Value: 0
+  - Type: 5
+    Title: "\u0414\u0430\u043B\u044C\u043D\u0438\u0439 \u0432\u0437\u0433\u043B\u044F\u0434"
+    Effect: "\u0440\u0430\u0437\u0432\u0435\u0434\u0447\u0438\u043A \u0432\u0438\u0434\u0438\u0442
+      \u043D\u0430 {0} \u043A\u043B\u0435\u0442\u043A\u0438 \u0434\u0430\u043B\u044C\u0448\u0435"
+    Icon: {fileID: 457597167, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -2.6, y: -2}
+    After: 00000000
+    Points: 1
+    Price:
+      Cardboard: 80
+      Iron: 0
+      Circuits: 0
+    Value: 2
+  - Type: 6
+    Title: "\u041B\u0451\u0433\u043A\u0430\u044F \u043F\u043E\u0434\u043E\u0448\u0432\u0430"
+    Effect: "\u0432\u0441\u0451 \u043F\u043B\u0435\u043C\u044F \u0445\u043E\u0434\u0438\u0442
+      \u043D\u0430 {0} % \u0431\u044B\u0441\u0442\u0440\u0435\u0435"
+    Icon: {fileID: 1735546611, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -4.2, y: -2.4}
+    After: 05000000
+    Points: 2
+    Price:
+      Cardboard: 140
+      Iron: 30
+      Circuits: 0
+    Value: 10
+  - Type: 7
+    Title: "\u0423\u0447\u0451\u043D\u0430\u044F \u0441\u0442\u0435\u043F\u0435\u043D\u044C"
+    Effect: "\u0443\u0447\u0451\u043D\u044B\u0435 \u0434\u0430\u044E\u0442 \u043D\u0430
+      {0} % \u0431\u043E\u043B\u044C\u0448\u0435 \u0443\u0447\u0451\u043D\u043E\u0441\u0442\u0438"
+    Icon: {fileID: -650956195, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -1.4, y: -3}
+    After: 05000000
+    Points: 1
+    Price:
+      Cardboard: 100
+      Iron: 20
+      Circuits: 0
+    Value: 50
+  - Type: 8
+    Title: "\u041A\u043B\u0435\u0439\u0449\u0438\u043A"
+    Effect: "\u043D\u043E\u0432\u044B\u0439 \u0441\u043E\u043F\u043B\u0435\u043C\u0435\u043D\u043D\u0438\u043A:
+      \u0432 \u043A\u043E\u043D\u0435 \u0437\u0430\u043A\u043B\u0435\u0438\u0432\u0430\u0435\u0442
+      \u0440\u0430\u043D\u044B \u0442\u0435\u0445, \u043A\u0442\u043E \u0440\u044F\u0434\u043E\u043C,
+      \u043F\u043E {0} \u0437\u0434\u043E\u0440\u043E\u0432\u044C\u044F \u0432 \u0441\u0435\u043A\u0443\u043D\u0434\u0443"
+    Icon: {fileID: 1683419993, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 1
+    Place: {x: -6, y: -2.2}
+    After: 0400000006000000
+    Points: 3
+    Price:
+      Cardboard: 220
+      Iron: 80
+      Circuits: 30
+    Value: 2
+  - Type: 9
+    Title: "\u0411\u0435\u0440\u0435\u0436\u043B\u0438\u0432\u0430\u044F \u0441\u0431\u043E\u0440\u043A\u0430"
+    Effect: "\u0441\u0442\u0430\u043D\u043A\u0438 \u043D\u0430 {0} % \u0434\u0435\u0448\u0435\u0432\u043B\u0435"
+    Icon: {fileID: -1304212065, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 1.8, y: -0.5}
+    After: 
+    Points: 1
+    Price:
+      Cardboard: 60
+      Iron: 0
+      Circuits: 0
+    Value: 10
+  - Type: 10
+    Title: "\u0414\u0432\u043E\u0439\u043D\u043E\u0439 \u043F\u0440\u0435\u0441\u0441"
+    Effect: "\u043A\u0430\u0436\u0434\u044B\u0439 \u0443\u0440\u043E\u0432\u0435\u043D\u044C
+      \u043F\u0440\u0435\u0441\u0441\u0430 \u0434\u0430\u0451\u0442 \u0435\u0449\u0451
+      +{0} \u043A \u0433\u0440\u0443\u0437\u0443"
+    Icon: {fileID: -154607524, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 3.4, y: 0.7}
+    After: 09000000
+    Points: 1
+    Price:
+      Cardboard: 100
+      Iron: 20
+      Circuits: 0
+    Value: 5
+  - Type: 11
+    Title: "\u041A\u043E\u043D\u0432\u0435\u0439\u0435\u0440"
+    Effect: "\u043D\u043E\u0432\u044B\u0439 \u0441\u0442\u0430\u043D\u043E\u043A:
+      \u0440\u0430\u0431\u043E\u0447\u0438\u0435 \u0434\u043E\u0431\u044B\u0432\u0430\u044E\u0442
+      \u0431\u044B\u0441\u0442\u0440\u0435\u0435"
+    Icon: {fileID: -1638925340, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 1
+    Place: {x: 5, y: 1.3}
+    After: 0a000000
+    Points: 2
+    Price:
+      Cardboard: 160
+      Iron: 50
+      Circuits: 0
+    Value: 0
+  - Type: 12
+    Title: "\u0410\u043B\u043C\u0430\u0437\u043D\u044B\u0439 \u043A\u0440\u0443\u0433"
+    Effect: "\u043A\u0430\u0436\u0434\u044B\u0439 \u0443\u0440\u043E\u0432\u0435\u043D\u044C
+      \u0442\u043E\u0447\u0438\u043B\u0430 \u0434\u0430\u0451\u0442 \u0435\u0449\u0451
+      +{0} % \u0443\u0440\u043E\u043D\u0430"
+    Icon: {fileID: 1419528241, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 3.6, y: -0.7}
+    After: 09000000
+    Points: 2
+    Price:
+      Cardboard: 140
+      Iron: 40
+      Circuits: 0
+    Value: 10
+  - Type: 13
+    Title: "\u0422\u043E\u043B\u0441\u0442\u0430\u044F \u043F\u043B\u0451\u043D\u043A\u0430"
+    Effect: "\u043A\u0430\u0436\u0434\u044B\u0439 \u0443\u0440\u043E\u0432\u0435\u043D\u044C
+      \u043B\u0430\u043C\u0438\u043D\u0430\u0442\u043E\u0440\u0430 \u0434\u0430\u0451\u0442
+      \u0435\u0449\u0451 +{0} \u043A \u0437\u0434\u043E\u0440\u043E\u0432\u044C\u044E"
+    Icon: {fileID: 899353596, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 2.6, y: -2}
+    After: 09000000
+    Points: 1
+    Price:
+      Cardboard: 100
+      Iron: 20
+      Circuits: 0
+    Value: 10
+  - Type: 14
+    Title: "\u041C\u0438\u043A\u0440\u043E\u0441\u043A\u043E\u043F"
+    Effect: "\u043D\u043E\u0432\u044B\u0439 \u0441\u0442\u0430\u043D\u043E\u043A:
+      \u0443\u0447\u0451\u043D\u043E\u0441\u0442\u044C \u0440\u0430\u0441\u0442\u0451\u0442
+      \u0431\u044B\u0441\u0442\u0440\u0435\u0435"
+    Icon: {fileID: 2044130254, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 1
+    Place: {x: 4.2, y: -2.4}
+    After: 0d000000
+    Points: 2
+    Price:
+      Cardboard: 160
+      Iron: 50
+      Circuits: 10
+    Value: 0
+  - Type: 15
+    Title: "\u0427\u0435\u0442\u0432\u0451\u0440\u0442\u044B\u0439 \u0443\u0440\u043E\u0432\u0435\u043D\u044C"
+    Effect: "\u0432\u0441\u0435 \u0441\u0442\u0430\u043D\u043A\u0438 \u0443\u043B\u0443\u0447\u0448\u0430\u044E\u0442\u0441\u044F
+      \u0434\u043E \u0447\u0435\u0442\u0432\u0451\u0440\u0442\u043E\u0433\u043E \u0443\u0440\u043E\u0432\u043D\u044F"
+    Icon: {fileID: 357431010, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 5.8, y: -0.7}
+    After: 0b0000000c0000000e000000
+    Points: 3
+    Price:
+      Cardboard: 260
+      Iron: 100
+      Circuits: 40
+    Value: 0
+  - Type: 16
+    Title: "\u0411\u043E\u0433\u0430\u0442\u044B\u0435 \u0437\u0430\u043B\u0435\u0436\u0438"
+    Effect: "\u0432 \u043A\u0430\u0436\u0434\u043E\u043C \u043C\u0435\u0441\u0442\u0435
+      \u0440\u0435\u0441\u0443\u0440\u0441\u043E\u0432 \u043D\u0430 {0} % \u0431\u043E\u043B\u044C\u0448\u0435"
+    Icon: {fileID: -1668686317, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -0.9, y: 1.6}
+    After: 
+    Points: 1
+    Price:
+      Cardboard: 60
+      Iron: 0
+      Circuits: 0
+    Value: 25
+  - Type: 17
+    Title: "\u0416\u0435\u043B\u0435\u0437\u043D\u0430\u044F \u0436\u0438\u043B\u0430"
+    Effect: "\u043A\u043E\u043C\u043D\u0430\u0442\u0430 \u0441 \u0436\u0435\u043B\u0435\u0437\u043E\u043C
+      \u0435\u0441\u0442\u044C \u0432 \u043B\u044E\u0431\u043E\u043C \u043A\u043E\u043D\u0435,
+      \u0434\u0430\u0436\u0435 \u0441\u0430\u043C\u043E\u043C \u043A\u043E\u0440\u043E\u0442\u043A\u043E\u043C"
+    Icon: {fileID: 74171536, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -2.3, y: 2.6}
+    After: 10000000
+    Points: 1
+    Price:
+      Cardboard: 100
+      Iron: 0
+      Circuits: 0
+    Value: 0
+  - Type: 18
+    Title: "\u041F\u043E\u0442\u0430\u0439\u043D\u043E\u0439 \u0441\u043A\u043B\u0430\u0434"
+    Effect: "\u0432 \u043A\u0430\u0436\u0434\u043E\u043C \u043A\u043E\u043D\u0435
+      \u043D\u0430 \u043E\u0434\u0438\u043D \u0441\u043A\u043B\u0430\u0434 \u0431\u043E\u043B\u044C\u0448\u0435"
+    Icon: {fileID: -2030468426, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: -0.9, y: 3.2}
+    After: 10000000
+    Points: 2
+    Price:
+      Cardboard: 140
+      Iron: 30
+      Circuits: 0
+    Value: 0
+  - Type: 19
+    Title: "\u0421\u0442\u0430\u0440\u0430\u044F \u043A\u0430\u0440\u0442\u0430"
+    Effect: "\u043A\u043E\u043D \u043D\u0430\u0447\u0438\u043D\u0430\u0435\u0442\u0441\u044F
+      \u0441 \u043E\u0442\u043A\u0440\u044B\u0442\u044B\u043C \u0442\u0443\u043C\u0430\u043D\u043E\u043C
+      \u043D\u0430 {0} \u043A\u043B\u0435\u0442\u043E\u043A \u043E\u0442 \u0434\u0432\u0435\u0440\u0438"
+    Icon: {fileID: 591865771, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 0.9, y: 1.6}
+    After: 
+    Points: 1
+    Price:
+      Cardboard: 60
+      Iron: 0
+      Circuits: 0
+    Value: 8
+  - Type: 20
+    Title: "\u0422\u0438\u0445\u0438\u0435 \u043A\u043E\u0440\u0438\u0434\u043E\u0440\u044B"
+    Effect: "\u0437\u0430\u0441\u0430\u0434 \u0432 \u043A\u043E\u0440\u0438\u0434\u043E\u0440\u0430\u0445
+      \u0432\u0434\u0432\u043E\u0435 \u043C\u0435\u043D\u044C\u0448\u0435"
+    Icon: {fileID: -1159092001, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 2.3, y: 2.6}
+    After: 13000000
+    Points: 1
+    Price:
+      Cardboard: 100
+      Iron: 20
+      Circuits: 0
+    Value: 0
+  - Type: 21
+    Title: "\u0421\u043B\u0443\u0445\u0438 \u043E \u043F\u043B\u0435\u043D\u043D\u0438\u043A\u0430\u0445"
+    Effect: "\u0432 \u043A\u0430\u0436\u0434\u043E\u043C \u043A\u043E\u043D\u0435
+      \u0435\u0441\u0442\u044C \u0445\u043E\u0442\u044F \u0431\u044B \u043E\u0434\u0438\u043D
+      \u043F\u043B\u0435\u043D\u043D\u0438\u043A"
+    Icon: {fileID: -428194846, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 0.9, y: 3.2}
+    After: 13000000
+    Points: 2
+    Price:
+      Cardboard: 140
+      Iron: 30
+      Circuits: 0
+    Value: 0
+  - Type: 22
+    Title: "\u0416\u0438\u0440\u043D\u044B\u0439 \u0431\u043E\u0441\u0441"
+    Effect: "\u0431\u043E\u0441\u0441 \u043A\u0440\u0435\u043F\u0447\u0435 \u043D\u0430
+      {0} %, \u043D\u0430\u0433\u0440\u0430\u0434\u0430 \u0437\u0430 \u043D\u0435\u0433\u043E
+      \u0432\u0434\u0432\u043E\u0435 \u0431\u043E\u043B\u044C\u0448\u0435"
+    Icon: {fileID: -1208976411, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 0, y: 4.6}
+    After: 1200000015000000
+    Points: 3
+    Price:
+      Cardboard: 220
+      Iron: 80
+      Circuits: 30
+    Value: 30

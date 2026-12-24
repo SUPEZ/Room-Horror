@@ -7,7 +7,7 @@ namespace FIMSpace.Generating
 {
     /// <summary>
     /// Project-side staged spawning API for BuildPlannerExecutor.
-    /// Planner objects can be spawned in stages and the unbuilt expansion can be replanned.
+    /// Planner objects can be spawned in stages, and extra sections can be painted onto the same grid.
     /// </summary>
     public partial class BuildPlannerExecutor
     {
@@ -38,58 +38,6 @@ namespace FIMSpace.Generating
             return true;
         }
 
-        public bool BeginStagedReplanPreviewPreservingGenerated()
-        {
-            if (BuildPlannerPreset == null)
-            {
-                Debug.LogError("[BuildPlannerExecutor] A BuildPlannerPreset is required for staged replanning.", this);
-                return false;
-            }
-
-            if (IsGenerating)
-            {
-                Debug.LogWarning("[BuildPlannerExecutor] Cannot replan while another layout is generating.", this);
-                return false;
-            }
-
-            EnsureFieldsInitialization();
-
-            List<BuildPlannerReference> preservedReferences = BuildPlannerReferences != null
-                ? new List<BuildPlannerReference>(BuildPlannerReferences)
-                : new List<BuildPlannerReference>();
-
-            if (generatingInstance != null) generatingInstance.ClearGeneration();
-
-            // GeneratePreview normally clears all spawned objects when a preview already
-            // exists. Reset only the preview state so the dungeon master room stays alive.
-            GeneratedPreview = null;
-            latestGeneratedPreviewSeed = null;
-            _stagedGeneratedPlannerIndices.Clear();
-
-            bool randomSeedWasEnabled = RandomSeed;
-            RandomSeed = false;
-
-            try
-            {
-                GeneratePreview();
-            }
-            finally
-            {
-                RandomSeed = randomSeedWasEnabled;
-            }
-
-            if (BuildPlannerReferences == null) BuildPlannerReferences = new List<BuildPlannerReference>();
-            for (int i = 0; i < preservedReferences.Count; i++)
-            {
-                BuildPlannerReference plannerReference = preservedReferences[i];
-                if (plannerReference == null || BuildPlannerReferences.Contains(plannerReference)) continue;
-                BuildPlannerReferences.Add(plannerReference);
-                _stagedGeneratedPlannerIndices.Add(plannerReference.BuildPlannerIndex);
-            }
-
-            return true;
-        }
-
         public void ClearStagedGeneration()
         {
             ClearGenerated();
@@ -114,30 +62,6 @@ namespace FIMSpace.Generating
             }
 
             return -1;
-        }
-
-        public bool TrySetStagedPlannerVariable(string plannerName, string variableName, Vector3 value)
-        {
-            if (BuildPlannerPreset == null || string.IsNullOrWhiteSpace(variableName)) return false;
-
-            EnsureFieldsInitialization();
-            int plannerIndex = FindStagedPlannerIndex(plannerName);
-            if (plannerIndex < 0 || plannerIndex >= PlannerPrepare.FieldSetupCompositions.Count) return false;
-
-            FieldSetupComposition composition = PlannerPrepare.FieldSetupCompositions[plannerIndex];
-            if (composition == null || composition.PlannerVariablesOverrides == null) return false;
-
-            for (int i = 0; i < composition.PlannerVariablesOverrides.Count; i++)
-            {
-                FieldVariable variable = composition.PlannerVariablesOverrides[i];
-                if (variable == null) continue;
-                if (!string.Equals(variable.Name, variableName, StringComparison.OrdinalIgnoreCase)) continue;
-
-                variable.SetValue(value);
-                return true;
-            }
-
-            return false;
         }
 
         public bool EnsureFourCenteredEdgeInstructions(string plannerName, int instructionId)
@@ -186,85 +110,76 @@ namespace FIMSpace.Generating
             return true;
         }
 
-        public bool AlignStagedExpansionToCenteredEdge(
-            string mainRoomPlannerName,
-            string corridorPlannerName,
-            Vector3Int direction,
-            int corridorClearInstructionId,
-            params string[] attachedPlannerNames)
+        /// <summary>Cell footprint of a planned room and the cell behind its centered doorway on the given side.</summary>
+        public bool TryGetStagedExit(string plannerName, Vector3Int direction, out RectInt cells, out Vector2Int door)
         {
-            if (!IsStagedPlanReady) return false;
-            if (direction.y != 0 || Mathf.Abs(direction.x) + Mathf.Abs(direction.z) != 1) return false;
+            cells = default;
+            door = default;
+            if (!TryGetPlannedRoom(plannerName, out FieldPlanner planner)) return false;
 
-            int mainRoomIndex = FindStagedPlannerIndex(mainRoomPlannerName);
-            int corridorIndex = FindStagedPlannerIndex(corridorPlannerName);
-            if (mainRoomIndex < 0 || mainRoomIndex >= generatingInstance.BasePlanners.Count) return false;
-            if (corridorIndex < 0 || corridorIndex >= generatingInstance.BasePlanners.Count) return false;
+            FieldCell exit = FindCenteredEdgeCell(planner.LatestChecker, direction);
+            if (exit == null) return false;
 
-            FieldPlanner mainRoom = generatingInstance.BasePlanners[mainRoomIndex];
-            FieldPlanner corridor = generatingInstance.BasePlanners[corridorIndex];
-            if (mainRoom == null || corridor == null) return false;
-            if (mainRoom.LatestChecker == null || corridor.LatestChecker == null) return false;
-
-            FieldCell centeredRoomCell = FindCenteredEdgeCell(mainRoom.LatestChecker, direction);
-            if (centeredRoomCell == null) return false;
-
-            Vector3 desiredConnectionPosition = mainRoom.LatestChecker.LocalToWorld(centeredRoomCell.Pos + direction);
-            Vector3 mainToCorridorWorldDirection =
-                mainRoom.LatestChecker.RootRotation * (Vector3)direction;
-            FieldCell previousConnectionCell = corridor.LatestChecker.GetNearestCellTo(mainRoom.LatestChecker, false);
-            FieldCell corridorConnectionCell = FindInwardEdgeConnectionCell(
-                corridor.LatestChecker,
-                mainToCorridorWorldDirection,
-                desiredConnectionPosition);
-
-            if (previousConnectionCell == null || corridorConnectionCell == null) return false;
-
-            // Build the wall-removal direction from the actual final seam positions.
-            // Checker positions are in executor space; store a world-space rotation so
-            // GridPainter can convert it through the complete generated transform.
-            Vector3 mainConnectionPosition =
-                mainRoom.LatestChecker.LocalToWorld(centeredRoomCell.Pos);
-            Vector3 corridorToRoomDirection = mainConnectionPosition - desiredConnectionPosition;
-            if (corridorToRoomDirection.sqrMagnitude < 0.0001f) return false;
-
-            Vector3 corridorToRoomWorldDirection =
-                transform.TransformDirection(corridorToRoomDirection.normalized);
-            Quaternion clearWallWorldRotation = Quaternion.LookRotation(
-                corridorToRoomWorldDirection,
-                transform.up);
-
-            RelocateConnectionInstruction(
-                corridor.LatestResult,
-                previousConnectionCell,
-                corridorConnectionCell,
-                clearWallWorldRotation,
-                corridorClearInstructionId);
-
-            Vector3 actualConnectionPosition = corridor.LatestChecker.LocalToWorld(corridorConnectionCell.Pos);
-            Vector3 offset = desiredConnectionPosition - actualConnectionPosition;
-
-            HashSet<Checker.CheckerField3D> shiftedCheckers = new HashSet<Checker.CheckerField3D>();
-            HashSet<FieldPlanner> shiftedPlanners = new HashSet<FieldPlanner>();
-            ShiftStagedPlannerHierarchy(corridor, offset, shiftedCheckers, shiftedPlanners);
-
-            if (attachedPlannerNames != null)
+            Vector2Int min = Vector2Int.one * int.MaxValue;
+            Vector2Int max = Vector2Int.one * int.MinValue;
+            foreach (FieldCell cell in planner.LatestChecker.AllCells)
             {
-                for (int i = 0; i < attachedPlannerNames.Length; i++)
-                {
-                    int attachedPlannerIndex = FindStagedPlannerIndex(attachedPlannerNames[i]);
-                    if (attachedPlannerIndex < 0 || attachedPlannerIndex >= generatingInstance.BasePlanners.Count)
-                        return false;
-
-                    ShiftStagedPlannerHierarchy(
-                        generatingInstance.BasePlanners[attachedPlannerIndex],
-                        offset,
-                        shiftedCheckers,
-                        shiftedPlanners);
-                }
+                Vector2Int position = new Vector2Int(cell.Pos.x, cell.Pos.z);
+                min = Vector2Int.Min(min, position);
+                max = Vector2Int.Max(max, position);
             }
 
+            cells = new RectInt(min, max - min + Vector2Int.one);
+            door = new Vector2Int(exit.Pos.x, exit.Pos.z);
             return true;
+        }
+
+        /// <summary>World position of a cell on the grid of a planned room, floor level.</summary>
+        public Vector3 StagedCellToWorld(string plannerName, Vector2Int cell)
+        {
+            return TryGetPlannedRoom(plannerName, out FieldPlanner planner)
+                ? transform.TransformPoint(planner.LatestChecker.LocalToWorld(new Vector3(cell.x, 0f, cell.y)))
+                : transform.position;
+        }
+
+        /// <summary>Paints an extra section on the grid and with the field setup of an already planned room.</summary>
+        public void PaintStagedSection(
+            string plannerName,
+            string sectionName,
+            IEnumerable<Vector2Int> cells,
+            List<SpawnInstructionGuide> instructions,
+            int seed,
+            Transform parent)
+        {
+            if (!TryGetPlannedRoom(plannerName, out FieldPlanner planner)) return;
+
+            GameObject section = new GameObject(sectionName);
+            section.transform.SetParent(parent, false);
+            section.transform.SetPositionAndRotation(
+                transform.TransformPoint(planner.LatestChecker.RootPosition),
+                transform.rotation * planner.LatestChecker.RootRotation);
+
+            GridPainter painter = section.AddComponent<GridPainter>();
+            painter.GenerateOnStart = false;
+            painter.RandomSeed = false;
+            painter.Seed = seed;
+            painter.FieldPreset = planner.DefaultFieldSetup;
+            foreach (Vector2Int cell in cells) painter.grid.AddCell(cell.x, 0, cell.y);
+            painter.CellsInstructions = instructions;
+            painter.SaveCells();
+            painter.GenerateObjects();
+        }
+
+        private bool TryGetPlannedRoom(string plannerName, out FieldPlanner planner)
+        {
+            planner = null;
+            if (!IsStagedPlanReady) return false;
+
+            int plannerIndex = FindStagedPlannerIndex(plannerName);
+            if (plannerIndex < 0) return false;
+
+            planner = generatingInstance.BasePlanners[plannerIndex];
+            return planner != null && planner.LatestChecker != null && planner.LatestChecker.ChildPositionsCount > 0;
         }
 
         public bool IsStagedPlannerGenerated(int plannerIndex)
@@ -404,117 +319,6 @@ namespace FIMSpace.Generating
             }
 
             return count;
-        }
-
-        private void ShiftStagedPlannerHierarchy(
-            FieldPlanner planner,
-            Vector3 offset,
-            HashSet<Checker.CheckerField3D> shiftedCheckers,
-            HashSet<FieldPlanner> shiftedPlanners)
-        {
-            if (planner == null || !shiftedPlanners.Add(planner)) return;
-
-            Checker.CheckerField3D checker = planner.LatestChecker;
-            if (checker != null && shiftedCheckers.Add(checker))
-                checker.RootPosition += offset;
-
-            List<FieldPlanner> duplicates = planner.GetDuplicatesPlannersList();
-            if (duplicates != null)
-            {
-                for (int i = 0; i < duplicates.Count; i++)
-                    ShiftStagedPlannerHierarchy(duplicates[i], offset, shiftedCheckers, shiftedPlanners);
-            }
-
-            for (int i = 0; i < planner.GetSubFieldsCount; i++)
-                ShiftStagedPlannerHierarchy(planner.GetSubField(i), offset, shiftedCheckers, shiftedPlanners);
-        }
-
-        private FieldCell FindInwardEdgeConnectionCell(
-            Checker.CheckerField3D checker,
-            Vector3 worldDirection,
-            Vector3 desiredConnectionPosition)
-        {
-            worldDirection.Normalize();
-
-            FieldCell bestCell = null;
-            float bestProjection = float.MaxValue;
-            float bestPerpendicularDistance = float.MaxValue;
-
-            for (int i = 0; i < checker.AllCells.Count; i++)
-            {
-                FieldCell candidate = checker.AllCells[i];
-                Vector3 candidatePosition = checker.LocalToWorld(candidate.Pos);
-                float projection = Vector3.Dot(candidatePosition, worldDirection);
-
-                Vector3 toDesired = candidatePosition - desiredConnectionPosition;
-                Vector3 perpendicular = toDesired - Vector3.Project(toDesired, worldDirection);
-                float perpendicularDistance = perpendicular.sqrMagnitude;
-
-                if (projection > bestProjection + 0.001f) continue;
-                if (Mathf.Abs(projection - bestProjection) <= 0.001f &&
-                    perpendicularDistance >= bestPerpendicularDistance)
-                    continue;
-
-                bestProjection = projection;
-                bestPerpendicularDistance = perpendicularDistance;
-                bestCell = candidate;
-            }
-
-            return bestCell;
-        }
-
-        private void RelocateConnectionInstruction(
-            PlannerResult result,
-            FieldCell previousCell,
-            FieldCell targetCell,
-            Quaternion worldRotation,
-            int instructionId)
-        {
-            if (result == null || result.CellsInstructions == null) return;
-
-            SpawnInstructionGuide connectionInstruction = null;
-
-            for (int i = 0; i < result.CellsInstructions.Count; i++)
-            {
-                SpawnInstructionGuide instruction = result.CellsInstructions[i];
-                if (instruction == null || instruction.Id != instructionId) continue;
-
-                // Prefer the instruction which the planner originally placed on its
-                // nearest connection cell, but still recover if PGG selected that cell
-                // with slightly different nearest-cell rules.
-                if (connectionInstruction == null || instruction.pos == previousCell.Pos)
-                    connectionInstruction = instruction;
-
-                if (instruction.pos == previousCell.Pos)
-                    break;
-            }
-
-            if (connectionInstruction == null)
-            {
-                connectionInstruction = new SpawnInstructionGuide
-                {
-                    Id = instructionId
-                };
-                result.CellsInstructions.Add(connectionInstruction);
-            }
-
-            // WorldRot lets GridPainter account for both the executor rotation and the
-            // corridor checker's own rotation when converting to desiredDirection.
-            connectionInstruction.pos = targetCell.Pos;
-            connectionInstruction.HelperCellRef = targetCell;
-            connectionInstruction.rot = worldRotation;
-            connectionInstruction.WorldRot = true;
-            connectionInstruction.UseDirection = true;
-
-            // The connection owns this instruction ID in the corridor. Remove stale
-            // duplicates so an old preview cell cannot clear an additional wall.
-            for (int i = result.CellsInstructions.Count - 1; i >= 0; i--)
-            {
-                SpawnInstructionGuide instruction = result.CellsInstructions[i];
-                if (instruction == null || instruction == connectionInstruction) continue;
-                if (instruction.Id == instructionId)
-                    result.CellsInstructions.RemoveAt(i);
-            }
         }
 
         private FieldCell FindCenteredEdgeCell(Checker.CheckerField3D checker, Vector3Int direction)

@@ -21,3 +21,11 @@ MonoBehaviour:
     - {fileID: 21300000, guid: 5175ba7dfe7535949ace9b423e5cd036, type: 3}
     - {fileID: 21300000, guid: d3a7e2ea985f9d64fa861725b88c103a, type: 3}
     - {fileID: 21300000, guid: 0d601df972c3b734b919a7dbac8bb5da, type: 3}
+  - ResourceType: 3
+    Sprites:
+    - {fileID: 21300000, guid: bfdd68ebec131b540a87cb1c46106aa2, type: 3}
+    - {fileID: 21300000, guid: 7e5bc94b74a2b184ea796d0095eca1ba, type: 3}
+  - ResourceType: 5
+    Sprites:
+    - {fileID: 21300000, guid: ebd7a26514e44cf4ea95747c7f4c467b, type: 3}
+    - {fileID: 21300000, guid: 73a1e22126e517840a8f0b0b2430eadc, type: 3}
