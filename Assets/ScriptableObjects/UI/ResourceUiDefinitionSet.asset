@@ -22,3 +22,6 @@ MonoBehaviour:
   - ResourceType: 5
     Sprite: {fileID: 532917795, guid: 22abcd291329f5148b8251157793634c, type: 3}
     DisplayName: "\u042D\u043B\u0435\u043A\u0442\u0440\u043E\u0441\u0445\u0435\u043C\u044B"
+  - ResourceType: 6
+    Sprite: {fileID: 1100000008, guid: 7d1f0c6b52e84a0fb0a7c93e14d2a865, type: 3}
+    DisplayName: "\u0414\u0443\u0448\u0438"

@@ -103,6 +103,7 @@ public sealed class Upgrades : MonoBehaviour
 
         _learnt[(int)node.Type] = node;
         SaveSlot.Current.Upgrades.Add(node.Type.ToString());
+        Automation.SwitchOnLearnt(node.Type);
         foreach (CharacterRoleProfile unit in CharacterTaskManager.Instance.RegisteredCharacters) CharacterSpawner.Instance.ApplyStats(unit);
         RoundManager.Instance.SaveProgress();
         Changed?.Invoke();

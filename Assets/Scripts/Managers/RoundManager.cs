@@ -444,6 +444,7 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         if (_slot == null) return;
         _slot.EnemiesKilled++;
+        CollectedResourcesManager.Instance.AddResource(ResourceType.Souls, 1);
         // In one save with the death: a dead boss gives nothing after loading.
         if (enemy == Boss) RewardForBoss();
         else SaveSoon();
@@ -473,7 +474,7 @@ public class RoundManager : MMSingleton<RoundManager>
         Changed?.Invoke();
     }
 
-    private bool IsAtBase(CharacterRoleProfile unit)
+    public bool IsAtBase(CharacterRoleProfile unit)
     {
         Vector3 position = unit.transform.position;
         return position.x > Base.min.x && position.x < Base.max.x && position.z > Base.min.z && position.z < Base.max.z;

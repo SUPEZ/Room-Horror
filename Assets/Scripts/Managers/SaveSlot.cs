@@ -82,6 +82,10 @@ public sealed class SaveSlot
     public int Scholarship;
     /// <summary>Names of learnt UpgradeType, so that new kinds can be added in any place of the list.</summary>
     public List<string> Upgrades = new List<string>();
+    /// <summary>Names of the UpgradeType whose switch of Automation is on. Empty in older slots: nothing works by itself.</summary>
+    public List<string> Automation = new List<string>();
+    /// <summary>The switch of Automation that sends workers home when they see an enemy.</summary>
+    public bool WorkersRetreat;
     public List<CharacterRoleType> Squad = new List<CharacterRoleType>();
     /// <summary>Names given by the player, in the order of Squad. Empty means the title of the role.</summary>
     public List<string> Names = new List<string>();

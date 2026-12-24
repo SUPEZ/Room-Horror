@@ -100,6 +100,15 @@ public static class GameSettings
         {
             Debug.LogWarning($"[GameSettings] The settings are damaged, the first ones are used: {exception.Message}");
         }
+
+        // The first width of this window had room for three resources only. A width the player has chosen stays.
+        int resources = data.Places.FindIndex(stored => stored.Name == "Resources Window" && Mathf.Abs(stored.Place.Size.x - 356f) < 0.5f);
+        if (resources >= 0)
+        {
+            StoredPlace wider = data.Places[resources];
+            wider.Place.Size.x = 471f;
+            data.Places[resources] = wider;
+        }
         return data;
     }
 }

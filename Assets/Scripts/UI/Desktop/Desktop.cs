@@ -39,6 +39,7 @@ public sealed class Desktop : MonoBehaviour
     [SerializeField] private Launcher[] _launchers;
     [SerializeField, Tooltip("Opens when the player clicks the dungeon master")] private DesktopWindow _dungeonMasterWindow;
     [SerializeField, Tooltip("Caption of the icon, it counts the free points")] private TMP_Text _upgradesLabel;
+    [SerializeField, Tooltip("Appears with its upgrade")] private GameObject _automationIcon;
     [SerializeField] private MessageBox _messages;
     [SerializeField] private Sprite _activeTitle;
     [SerializeField] private Sprite _inactiveTitle;
@@ -133,6 +134,7 @@ public sealed class Desktop : MonoBehaviour
         _clock.text = DateTime.Now.ToString("HH:mm");
         int points = Upgrades.Current ? Upgrades.Current.Points : 0;
         _upgradesLabel.text = points > 0 ? Loc.F("Улучшения ({0})", points) : Loc.T("Улучшения");
+        _automationIcon.SetActive(Upgrades.Has(UpgradeType.AutomationPanel));
     }
 
     // ===== Size =====

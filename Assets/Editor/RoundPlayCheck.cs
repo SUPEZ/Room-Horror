@@ -74,6 +74,7 @@ public static class RoundPlayCheck
         yield return CheckTribeUpgrades();
         yield return CheckUnknownRecords();
         CheckFreeWorker();
+        yield return CheckAutomation();
 
         // The player's button, not a plain reload: the old scene lives one frame more.
         int lastSlot = PlayerPrefs.GetInt(LastSlotKey, 0);
@@ -122,6 +123,18 @@ public static class RoundPlayCheck
         }
         Debug.Log("[RoundPlayCheck] sides of the boss door: " + string.Join(", ", bossDoors.Select(side => $"{side.Key} {side.Value}")));
         Require(bossDoors.Count == 4, "The boss door must be possible on any side");
+    }
+
+    /// <summary>The next round of 20 cells gets the first plan that fits: the game takes its seed from the same chance.</summary>
+    private static void ChooseShortRound(Vector2Int exit, RoundPerks perks, Func<RoundLayout, bool> fits)
+    {
+        RectInt cells = Generator.BaseCells;
+        int chance = Enumerable.Range(0, 5000).First(i =>
+        {
+            UnityEngine.Random.InitState(i);
+            return fits(RoundLayout.Generate(UnityEngine.Random.Range(int.MinValue, int.MaxValue), cells, cells.min + cells.size / 2 + exit * (cells.width / 2), exit, RoundLayout.MinLength, perks));
+        });
+        UnityEngine.Random.InitState(chance);
     }
 
     private static IEnumerator BuildRound(int distance, CorridorSide side)
@@ -367,10 +380,7 @@ public static class RoundPlayCheck
         CharacterRoleProfile late = Tribe.First(unit => unit.Role == CharacterRoleType.Worker);
         var lateRunner = late.GetComponent<SquadOrderRunner>();
         lateRunner.enabled = false;
-        var body = late.GetComponent<CharacterController>();
-        body.enabled = false;
-        late.transform.position = Generator.CellToWorld(Generator.Layout.Path[2]) + Vector3.up * late.transform.position.y;
-        body.enabled = true;
+        Put(late, Generator.CellToWorld(Generator.Layout.Path[2]));
         yield return Until(() => rounds.TribeAtBase == Tribe.Count - 1, 90f, () => "the others have not come home: " + Describe(Tribe));
         int circuits = InStock(Stored(), ResourceType.Circuits) + 3;
         late.Gatherer.SetCargo(ResourceType.Circuits, 3);
@@ -515,6 +525,7 @@ public static class RoundPlayCheck
         Require(Tribe.Select(unit => unit.Role).SequenceEqual(new[] { CharacterRoleType.Worker, CharacterRoleType.Warrior }) && Cardboard == 70, "The tribe or the resources of an old slot were not read");
         Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.MachineLevel(MachineType.Grinder) == 2 && DungeonMaster.Current.NextUnknown == MachineType.Laminator, "The machines of an old slot were not read");
         Require(SaveSlot.Current.RoundsWon == 2 && SaveSlot.Current.LongestWin == 40 && SaveSlot.Current.RoundsStarted == 0 && SaveSlot.Current.Round.Distance == 0, "The counters of an old slot were not read");
+        Require(SaveSlot.Current.Automation.Count == 0 && SwitchedOn == "" && !SaveSlot.Current.WorkersRetreat, $"Something works by itself in an old slot: {SwitchedOn}");
     }
 
     // ===== Upgrades of the dungeon =====
@@ -675,15 +686,8 @@ public static class RoundPlayCheck
 
         scholarship = SaveSlot.Current.Scholarship;
         counters = Counters(SaveSlot.Current).Substring(1); // without the number of rounds
-        // A round with a room so near that the old map shows it: the game takes its seed from the same chance.
-        RectInt cells = Generator.BaseCells;
-        var door = new Vector2Int(cells.xMin, cells.yMin + cells.height / 2);
-        int chance = Enumerable.Range(0, 1000).First(i =>
-        {
-            UnityEngine.Random.InitState(i);
-            return RoundLayout.Generate(UnityEngine.Random.Range(int.MinValue, int.MaxValue), cells, door, Vector2Int.left, RoundLayout.MinLength, (RoundPerks)254).Rooms.Any(room => room.Depth < 8);
-        });
-        UnityEngine.Random.InitState(chance);
+        // A room so near that the old map shows it.
+        ChooseShortRound(Vector2Int.left, (RoundPerks)254, layout => layout.Rooms.Any(room => room.Depth < 8));
         yield return BuildRound(RoundLayout.MinLength, CorridorSide.West);
         fog = FogOfWar.Current;
         path = Generator.Layout.Path;
@@ -832,13 +836,7 @@ public static class RoundPlayCheck
 
         // Nobody may move or fight while the healing is measured.
         foreach (var unit in Tribe) unit.GetComponent<SquadOrderRunner>().enabled = false;
-        void Place(CharacterRoleProfile unit, float away)
-        {
-            var body = unit.GetComponent<CharacterController>();
-            body.enabled = false;
-            unit.transform.position = medic.transform.position + Vector3.right * away;
-            body.enabled = true;
-        }
+        void Place(CharacterRoleProfile unit, float away) => Put(unit, medic.transform.position + Vector3.right * away);
         Health near = warrior.Character.CharacterHealth, far = worker.Character.CharacterHealth, dead = guard.Character.CharacterHealth;
         Place(warrior, 4f);
         Place(worker, 6f);
@@ -929,8 +927,7 @@ public static class RoundPlayCheck
 
         // The work itself is faster, not only the number: two cycles beside a real resource.
         Vector3 place = BaseGrid.ToWorld(FreeCell(2), 2);
-        var prefab = AssetDatabase.LoadAssetAtPath<ResourceNode>("Assets/Prefabs/Resources/ResourceWood.prefab");
-        ResourceNode node = Object.Instantiate(prefab, place + Vector3.up * prefab.transform.position.y, Quaternion.identity);
+        ResourceNode node = PutWood(place);
         yield return null;
         Require(worker.Gatherer.TryStartGatherTask(node), "The worker does not go to the resource");
         yield return Until(() => node.CurrentAmount < node.StartingAmount, 30f, () => "nobody gathers: " + Describe(Tribe));
@@ -976,7 +973,7 @@ public static class RoundPlayCheck
     private static IEnumerator CheckUnknownRecords()
     {
         SaveSlot.Flush();
-        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Machines\":[1,0,0,0,0,2],\"Blueprints\":[1,9],\"Upgrades\":[\"DenseCardboard\",\"Чужой\"],\"Names\":[\"Первый\",\"Чужой\",\"Третий\"],\"Squad\":["
+        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Machines\":[1,0,0,0,0,2],\"Blueprints\":[1,9],\"Upgrades\":[\"DenseCardboard\",\"Чужой\",\"AutomationPanel\",\"AutoGather\",\"AutoFight\",\"AutoBoss\"],\"Names\":[\"Первый\",\"Чужой\",\"Третий\"],\"Squad\":["
             + (int)CharacterRoleType.Worker + ",99," + (int)CharacterRoleType.Warrior + "]}");
         var warnings = new List<string>();
         Application.LogCallback listen = (text, _, type) => { if (type == LogType.Warning && text.Contains("Unknown records")) warnings.Add(text); };
@@ -988,6 +985,7 @@ public static class RoundPlayCheck
         Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.IsKnown(MachineType.Grinder), "Known records beside unknown ones were not read");
         Require(Upgrades.Has(UpgradeType.DenseCardboard) && Upgrades.Current.Points == 0 && SaveSlot.Current.Upgrades.Contains("Чужой"), "An unknown upgrade has spoiled the learnt ones or was lost");
         Require(warnings.Count == 1, $"{warnings.Count} warnings about unknown records instead of one");
+        Require(Automation.Switches.All(Upgrades.Has) && SwitchedOn == "" && !Automation.WorkersRetreat, $"A slot without the list of switches must have all of them off: {SwitchedOn}");
     }
 
     /// <summary>Without a worker and without cardboard for one a new worker is free.</summary>
@@ -1011,6 +1009,545 @@ public static class RoundPlayCheck
         yield return null;
         yield return Until(() => RoundManager.Instance.State == expected, 60f, $"the game is not {expected} after loading");
         if (expected == RoundManager.RoundState.AtBase) yield return Wait(1f);
+    }
+
+    // ===== Automation =====
+
+    private const float Thinks = 2.5f; // the automation gives orders once a second
+
+    private static int Souls => CollectedResourcesManager.Instance.GetAmount(ResourceType.Souls);
+
+    private static string SwitchedOn => string.Join(" ", Automation.Switches.Where(Automation.IsOn));
+
+    private static SquadOrderRunner RunnerOf(Component unit) => unit.GetComponent<SquadOrderRunner>();
+
+    private static SquadOrderRunner[] Units(params CharacterRoleType[] roles) => Tribe.Where(unit => roles.Contains(unit.Role)).Select(RunnerOf).ToArray();
+
+    private static Vector3 OnPath(int cell) => Generator.CellToWorld(Generator.Layout.Path[cell]);
+
+    /// <summary>A free place at the base, the dungeon master sits in the middle.</summary>
+    private static Vector3 Home => Generator.CellToWorld(new Vector2Int(2, 0));
+
+    private static bool IsIdleAtHome(SquadOrderRunner unit) => unit.Current == SquadOrderRunner.Order.None && RoundManager.Instance.IsAtBase(unit.GetComponent<CharacterRoleProfile>());
+
+    /// <summary>Several thoughts of the automation leave these units without an order where they stand.</summary>
+    private static IEnumerator StayIdle(string why, params SquadOrderRunner[] units)
+    {
+        Vector3[] places = null;
+        float start = Time.time;
+        while (Time.time < start + Thinks)
+        {
+            Require(units.All(unit => unit.Current == SquadOrderRunner.Order.None), $"{why}, but somebody has got an order: " + Describe(Tribe));
+            if (places == null && Time.time > start + 0.5f) places = units.Select(unit => unit.transform.position).ToArray(); // a runner needs some steps to stop
+            float moved = places == null ? 0f : units.Select((unit, i) => Flat(unit.transform.position - places[i])).Max();
+            Require(moved < 0.5f, $"{why}, but somebody has walked {moved:0.0} m without an order: " + Describe(Tribe));
+            yield return null;
+        }
+    }
+
+    private static IEnumerator ComeHome(string who, params SquadOrderRunner[] units) => Until(() => units.All(IsIdleAtHome), 40f, () => $"{who} are not at home: " + Describe(Tribe));
+
+    private static IEnumerator SwitchesInFile() => InFile(slot => string.Join(" ", Automation.Switches.Where(type => slot.Automation.Contains(type.ToString()))) == SwitchedOn, $"The switches '{SwitchedOn}' are not in the slot file");
+
+    private static IEnumerator ReloadSwitches(RoundManager.RoundState state)
+    {
+        string on = SwitchedOn;
+        int souls = Souls;
+        bool retreat = Automation.WorkersRetreat;
+        RoundManager.Instance.SaveProgress();
+        yield return SwitchesInFile();
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene(state);
+        Require(SwitchedOn == on && Souls == souls && Automation.WorkersRetreat == retreat, $"There were '{on}' and {souls} souls, after loading '{SwitchedOn}' and {Souls}");
+    }
+
+    /// <summary>A death gives one soul, in one save with the count of the dead.</summary>
+    private static IEnumerator RequireSoul(int before)
+    {
+        Require(Souls == before + 1 && SaveSlot.Current.EnemiesKilled == Souls, $"{before} souls became {Souls} after one death, {SaveSlot.Current.EnemiesKilled} enemies are dead");
+        yield return InFile(slot => InStock(slot, ResourceType.Souls) == before + 1 && slot.EnemiesKilled == before + 1, "The soul is not in the slot file");
+    }
+
+    /// <summary>A corner of the room for a second resource and a place in the corridor for its guard: 8 m away from it at most, but not near the first resource and those who work there.</summary>
+    private static IEnumerable<(Vector2Int resource, Vector2Int guard)> NextTo(RoundLayout.Room room, RoundLayout layout) =>
+        from corner in room.AllCells
+        from post in layout.Path.Skip(2).Take(10)
+        where (corner - room.Center).sqrMagnitude == 2 && (post - corner).sqrMagnitude <= 6 && (post - room.Center).sqrMagnitude >= 13
+        select (corner, post);
+
+    /// <summary>One short round, the nodes of the branch are learnt on the way. Enemies wake up only where a step needs them.</summary>
+    private static IEnumerator CheckAutomation()
+    {
+        SaveSlot.Flush();
+        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Scholarship\":8140,\"Blueprints\":[0,1,2],\"Resources\":[" + string.Join(",", Price.Types.Select(type => $"{{\"Type\":{(int)type},\"Amount\":5000}}")) + "],\"Squad\":["
+            + string.Join(",", new[] { CharacterRoleType.Scout, CharacterRoleType.Worker, CharacterRoleType.Worker, CharacterRoleType.Warrior, CharacterRoleType.Guard }.Select(role => (int)role)) + "]}");
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene();
+
+        // Three guards and the boss, nothing to pick up. The first resource is near, everything else is out of sight of those who go there.
+        ChooseShortRound(Vector2Int.right, RoundPerks.None, layout =>
+        {
+            RoundLayout.Room near = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Resources);
+            Vector2Int lair = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Center;
+            return layout.Rooms.Count(room => room.IsGuarded) == 3 && Count(layout, RoundLayout.RoomKind.Storage) > 0 && Count(layout, RoundLayout.RoomKind.Map) + Count(layout, RoundLayout.RoomKind.Captive) == 0
+                && layout.Rooms.All(room => room.Cells.Equals(near.Cells) || room.Depth >= near.Depth + 4)
+                && layout.Path.Take(5).All(cell => cell.y == layout.Path[0].y) && layout.Path.Take(7).All(cell => (cell - lair).sqrMagnitude > 36) && NextTo(near, layout).Any();
+        });
+        yield return BuildRound(RoundLayout.MinLength, CorridorSide.East);
+
+        // Without the nodes the switches do nothing.
+        SquadOrderRunner[] everyone = Tribe.Select(RunnerOf).ToArray();
+        foreach (UpgradeType type in Automation.Switches) Automation.Set(type, true);
+        Require(SwitchedOn == "" && SaveSlot.Current.Automation.Count == 0, $"Switches work without their nodes: {SwitchedOn}");
+        yield return StayIdle("Nothing is learnt", everyone);
+
+        // Everything is in the fog: only a scout may go there, and its switch is off.
+        Learn(UpgradeType.AutomationPanel);
+        Learn(UpgradeType.AutoGather);
+        Learn(UpgradeType.AutoFight);
+        Require(SwitchedOn == "AutomationPanel AutoGather AutoFight", $"A learnt node turns its switch on, now it is '{SwitchedOn}'");
+        yield return SwitchesInFile();
+        Automation.Set(UpgradeType.AutomationPanel, false);
+        Require(SwitchedOn == "AutoGather AutoFight", $"The scouts were switched off, now it is '{SwitchedOn}'");
+        yield return SwitchesInFile();
+        Require(Enemies().Count == 0 && Object.FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).Length == 0, "Something is out of the fog already");
+        ResourceNode hidden = Object.FindObjectsByType<ResourceNode>(FindObjectsInactive.Include, FindObjectsSortMode.None).First();
+        Health lurking = AllEnemies.Where(enemy => enemy != RoundManager.Instance.Boss).OrderByDescending(enemy => Flat(enemy.transform.position - hidden.transform.position)).First();
+        RunnerOf(lurking).enabled = false;
+        // Awake as an enemy that has walked into the fog: being asleep must not be the only thing that hides them.
+        hidden.gameObject.SetActive(true);
+        lurking.gameObject.SetActive(true);
+        yield return StayIdle("Everything is in the fog", everyone);
+        Require(hidden.isActiveAndEnabled && lurking.isActiveAndEnabled && Flat(lurking.transform.position - hidden.transform.position) > 8f
+            && !FogOfWar.Current.IsOpen(hidden.transform.position) && !FogOfWar.Current.IsOpen(lurking.transform.position), "An unguarded resource and an enemy must have been awake in the fog");
+        hidden.gameObject.SetActive(false); // the fog wakes them when it opens
+        lurking.gameObject.SetActive(false);
+        RunnerOf(lurking).enabled = true;
+
+        yield return CheckAutoGathering();
+        yield return CheckHiddenScout();
+        yield return CheckAutoExploring();
+        yield return CheckWorkersInDanger();
+        yield return CheckForbiddenBoss();
+        yield return CheckAutoFighting();
+        yield return CheckSilentAutomation();
+    }
+
+    private static IEnumerator CheckAutoGathering()
+    {
+        Automation.Set(UpgradeType.AutoFight, false); // the guard of the resource must live
+        SquadOrderRunner[] workers = Units(CharacterRoleType.Worker);
+        RoundLayout.Room room = Generator.Layout.Rooms.First(candidate => candidate.Kind == RoundLayout.RoomKind.Resources);
+        Vector2Int cell = room.Center;
+        Health guard = AllEnemies.First(enemy => enemy != RoundManager.Instance.Boss);
+        RunnerOf(guard).enabled = false;
+        guard.transform.position = Generator.CellToWorld(cell) + new Vector3(1f, guard.transform.position.y, 1f);
+        guard.gameObject.SetActive(true);
+        FogOfWar.Current.Look(cell, 0);
+        ResourceNode node = Object.FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).Single();
+        node.TryGather(node.CurrentAmount - 20, out _);
+        yield return StayIdle("The only resource is guarded", workers);
+
+        int souls = Souls, stock = Cardboard;
+        guard.Kill();
+        yield return Until(() => workers.All(worker => worker.Current == SquadOrderRunner.Order.Gather), Thinks, () => "workers do not go to a free resource: " + Describe(Tribe));
+        yield return RequireSoul(souls);
+
+        // The player takes both of them away, the automation waits until they are free.
+        Vector3 place = Generator.CellToWorld(new Vector2Int(0, -3));
+        Require(workers[0].TryMove(place), "A worker has refused to go");
+        Put(workers[1], Home);
+        workers[1].GetComponent<CharacterProvider>().TakeControl();
+        yield return Until(() => workers[0].Current != SquadOrderRunner.Order.Move, 20f, () => "the worker does not arrive: " + Describe(Tribe));
+        Require(Flat(workers[0].transform.position - place) < 1f, "The order of the player was broken: " + Describe(Tribe));
+        yield return StayIdle("The worker is under direct control", workers[1]);
+        CameraManager.Instance.ToggleMode();
+        yield return Until(() => workers.All(worker => worker.Current == SquadOrderRunner.Order.Gather), Thinks, () => "free workers do not go back to work: " + Describe(Tribe));
+
+        // Turned off, the automation takes back its own order and not the same order of the player.
+        for (int i = 0; i < workers.Length; i++) Put(workers[i], Generator.CellToWorld(cell) + new Vector3(i * 2f - 1f, 0f, -2.5f));
+        Require(workers[1].TryGather(node), "A worker has refused to gather");
+        Automation.Set(UpgradeType.AutoGather, false);
+        Require(workers[0].Current == SquadOrderRunner.Order.None && workers[1].Current == SquadOrderRunner.Order.Gather, "Only the automatic order must be cancelled: " + Describe(Tribe));
+        yield return StayIdle("The workers are switched off", workers[0]);
+        Require(workers[1].Current == SquadOrderRunner.Order.Gather, "The order of the player must go on: " + Describe(Tribe));
+        Automation.Set(UpgradeType.AutoGather, true);
+        yield return Until(() => workers[0].Current == SquadOrderRunner.Order.Gather, Thinks, () => "the worker does not go back to work: " + Describe(Tribe));
+
+        // The next resource is guarded: the player's worker goes on to it, the automatic one takes its cargo home.
+        (Vector2Int nextCell, Vector2Int post) = NextTo(room, Generator.Layout).First();
+        guard = AllEnemies.First(enemy => enemy != RoundManager.Instance.Boss);
+        RunnerOf(guard).enabled = false;
+        guard.transform.position = Generator.CellToWorld(post) + Vector3.up * guard.transform.position.y;
+        guard.gameObject.SetActive(true);
+        FogOfWar.Current.Look(nextCell, 0);
+        FogOfWar.Current.Look(post, 0);
+        ResourceNode next = PutWood(Generator.CellToWorld(nextCell));
+        CharacterGatherer[] cargo = workers.Select(worker => worker.GetComponent<CharacterGatherer>()).ToArray();
+        yield return Until(() => !node || node.IsDepleted, 60f, () => "nobody gathers: " + Describe(Tribe));
+        Require(cargo[0].Cargo > 0, "The automatic worker has nothing to lose: " + Describe(Tribe));
+        yield return Until(() => cargo[1].HasTaskFor(next), 10f, () => "the player's worker does not go on to the next resource: " + Describe(Tribe));
+        Require(workers[1].TryReturn(), "A worker has refused to go home");
+        yield return Until(() =>
+        {
+            Require(!cargo[0].HasTaskFor(next), "The automatic worker goes to a guarded resource: " + Describe(Tribe));
+            return workers.All(IsIdleAtHome);
+        }, 40f, () => "workers without resources are not at home: " + Describe(Tribe));
+        Require(cargo.All(worker => worker.Cargo == 0) && Cardboard == stock + 20, $"{Cardboard - stock} of 20 cardboard have come home: " + Describe(Tribe));
+        yield return InFile(slot => InStock(slot, DungeonMaster.Currency) == stock + 20, "The gathered cardboard is not in the slot file");
+        yield return StayIdle("The only resource that is left is guarded", workers);
+        Object.Destroy(next.gameObject);
+        guard.gameObject.SetActive(false);
+        RunnerOf(guard).enabled = true;
+        yield return null;
+
+        next = PutWood(Generator.CellToWorld(nextCell));
+        yield return Until(() => cargo.All(worker => worker.HasTaskFor(next)), Thinks, () => "workers at home do not go to a new resource: " + Describe(Tribe));
+        Automation.Set(UpgradeType.AutoGather, false);
+        Object.Destroy(next.gameObject);
+        foreach (SquadOrderRunner worker in workers) Require(worker.TryReturn(), "A worker has refused to go home");
+        Debug.Log($"[RoundPlayCheck] automatic gathering works, {Souls} souls");
+    }
+
+    /// <summary>Is this enemy so near that it must notice a unit that is not hidden?</summary>
+    private static bool Sees(Health enemy, SquadOrderRunner unit) => enemy.gameObject.activeInHierarchy && enemy.CurrentHealth > 0f
+        && Vector3.Distance(enemy.transform.position, unit.transform.position) < 8f && !Physics.Linecast(enemy.transform.position, unit.transform.position, LayerMask.GetMask("Obstacle"));
+
+    private static IEnumerator CheckHiddenScout()
+    {
+        SquadOrderRunner scout = Units(CharacterRoleType.Scout)[0];
+        Health body = scout.GetComponent<Health>(), enemy = AllEnemies.First(candidate => candidate != RoundManager.Instance.Boss);
+        SquadOrderRunner rival = RunnerOf(enemy);
+        Automation.Set(UpgradeType.AutomationPanel, true);
+        yield return Until(() => scout.Current == SquadOrderRunner.Order.Explore, Thinks, () => "the scout does not go by itself: " + Describe(Tribe));
+        Automation.Set(UpgradeType.AutomationPanel, false);
+        yield return StayIdle("The scouts are switched off", scout);
+        Automation.Set(UpgradeType.AutomationPanel, true);
+        Require(scout.TryExplore(), "The scout has refused to explore");
+        Automation.Set(UpgradeType.AutomationPanel, false);
+        Require(scout.Current == SquadOrderRunner.Order.Explore, "The order of the player was cancelled: " + Describe(Tribe));
+        scout.CancelOrder();
+        Automation.Set(UpgradeType.AutomationPanel, true);
+        yield return Until(() => scout.Current == SquadOrderRunner.Order.Explore, Thinks, () => "the scout does not go by itself again: " + Describe(Tribe));
+
+        void Meet() // 6 m from each other in a straight corridor
+        {
+            Put(enemy, OnPath(3));
+            Put(scout, OnPath(1));
+            enemy.ResetHealthToMaxHealth();
+            body.ResetHealthToMaxHealth();
+        }
+        var picture = (SpriteRenderer)new SerializedObject(scout.GetComponent<CombatFeedback>()).FindProperty("_sprite").objectReferenceValue;
+        IEnumerator RequireSeeThrough(bool expected)
+        {
+            yield return null; // the color is set in the end of the frame
+            Require(scout.IsHidden == expected && picture.color.a < 1f == expected, $"The scout is {(scout.IsHidden ? "" : "not ")}hidden, the alpha of its sprite is {picture.color.a:0.00}");
+        }
+        string Both() => $"the enemy at {enemy.transform.position} {rival.Current}, " + Describe(Tribe);
+
+        Meet();
+        enemy.gameObject.SetActive(true);
+        yield return Until(() => rival.Target == body && scout.Target == enemy, 2f, () => "a scout that can be seen must fight: " + Both());
+
+        // It has started the fight itself: that goes on without the automation, the work does not.
+        Automation.Set(UpgradeType.AutomationPanel, false);
+        yield return Wait(0.5f);
+        Require(scout.Target == enemy, "The scout has left its fight: " + Both());
+        enemy.gameObject.SetActive(false);
+        for (float end = Time.time + Thinks; Time.time < end;)
+        {
+            Require(scout.Current != SquadOrderRunner.Order.Explore, "The scout is switched off and works after the fight: " + Both());
+            yield return null;
+        }
+        Automation.Set(UpgradeType.AutomationPanel, true);
+
+        Learn(UpgradeType.Stealth);
+        Meet();
+        enemy.gameObject.SetActive(true);
+        Require(scout.TryExplore() && scout.IsHidden, "The scout is not hidden");
+        yield return Until(() => rival.Target == null, 1f, () => "the enemy still sees the scout: " + Both());
+        yield return RequireSeeThrough(true);
+        float seen = 0f;
+        for (float end = Time.time + 3f; Time.time < end; seen += Sees(enemy, scout) ? Time.deltaTime : 0f)
+        {
+            Require(rival.Target == null && scout.Target == null && scout.Current == SquadOrderRunner.Order.Explore, "A hidden scout is in a fight: " + Both());
+            yield return null;
+        }
+        Require(seen > 0.8f, $"The hidden scout was only {seen:0.0} s in front of the enemy"); // it looks around every 0.4 s
+
+        Meet();
+        Require(scout.TryMove(OnPath(5)) && !scout.IsHidden, "The scout has refused to go");
+        yield return RequireSeeThrough(false);
+        yield return Until(() => rival.Target == body, 2f, () => "the enemy does not see a scout with another order: " + Both());
+        Require(scout.Current == SquadOrderRunner.Order.Move, "The scout was seen too late: " + Both());
+
+        Meet();
+        Require(scout.TryExplore(), "The scout has refused to explore");
+        yield return Until(() => rival.Target == null, 1f, () => "the enemy still sees the scout: " + Both());
+        yield return RequireSeeThrough(true);
+        scout.GetComponent<CharacterProvider>().TakeControl();
+        yield return RequireSeeThrough(false);
+        yield return Until(() => rival.Target == body && !scout.IsHidden, 2f, () => "the enemy does not see a directly controlled scout: " + Both());
+        CameraManager.Instance.ToggleMode();
+        enemy.gameObject.SetActive(false);
+        Put(scout, Home);
+        body.ResetHealthToMaxHealth();
+        Debug.Log($"[RoundPlayCheck] a hidden scout is not seen, {seen:0.0} s in front of an enemy");
+    }
+
+    /// <summary>After loading and without orders of the player the scout opens the rest of the round among living enemies.</summary>
+    private static IEnumerator CheckAutoExploring()
+    {
+        int left = RoundManager.Instance.EnemiesLeft;
+        Require(SwitchedOn == "AutomationPanel", $"Only the scouts must be switched on, now it is '{SwitchedOn}'");
+        yield return ReloadSwitches(RoundManager.RoundState.Running);
+        Require(RoundManager.Instance.EnemiesLeft == left && AllEnemies.Count() == left, $"{RoundManager.Instance.EnemiesLeft} enemies after loading instead of {left}");
+
+        SquadOrderRunner scout = Units(CharacterRoleType.Scout)[0];
+        Health body = scout.GetComponent<Health>();
+        List<Health> enemies = AllEnemies.ToList();
+        yield return Until(() => scout.Current == SquadOrderRunner.Order.Explore, Thinks, () => "the scout does not go by itself after loading: " + Describe(Tribe));
+        float seen = 0f;
+        yield return Until(() =>
+        {
+            if (scout.Current == SquadOrderRunner.Order.None || scout.Current == SquadOrderRunner.Order.Return) return true; // nothing is left to open, it can be seen from now on
+            Require(scout.IsHidden && enemies.All(enemy => RunnerOf(enemy).Target == null), "A hidden scout is in a fight: " + Describe(Tribe));
+            if (enemies.Any(enemy => Sees(enemy, scout))) seen += Time.deltaTime;
+            return false;
+        }, 120f, () => $"{FogOfWar.Current.OpenCells} cells are open, the scout still explores: " + Describe(Tribe));
+        Require(scout.Current == SquadOrderRunner.Order.Return, "A scout that has finished must go home at once, an idle one fights with the last enemy it has found: " + Describe(Tribe));
+        foreach (Health enemy in enemies) enemy.gameObject.SetActive(false);
+        Require(Generator.Layout.Corridor.Concat(Generator.Layout.Rooms.SelectMany(room => room.AllCells)).All(FogOfWar.Current.IsOpen), "The scout has left a part of the round in the fog: " + Describe(Tribe));
+        Require(body.CurrentHealth == body.MaximumHealth && seen > 0f, $"The scout has {body.CurrentHealth} health, it was {seen:0.0} s in front of enemies");
+        yield return ComeHome("Scouts without fog", scout);
+        yield return StayIdle("There is no fog, the others are switched off", Tribe.Select(RunnerOf).ToArray());
+        Debug.Log($"[RoundPlayCheck] the scout has opened {FogOfWar.Current.OpenCells} cells by itself, {seen:0.0} s in front of enemies");
+    }
+
+    /// <summary>Puts an enemy to a place and makes it its post, it does not go back to the old one.</summary>
+    private static void Post(Health enemy, Vector3 place, bool isAwake)
+    {
+        SquadOrderRunner runner = RunnerOf(enemy);
+        enemy.gameObject.SetActive(true);
+        Put(enemy, place);
+        enemy.ResetHealthToMaxHealth();
+        runner.enabled = true;
+        runner.TryMove(enemy.transform.position);
+        runner.CancelOrder();
+        runner.enabled = isAwake;
+    }
+
+    /// <summary>Everything is open. The fighters leave a nearer enemy to help a worker, or the workers leave by themselves.</summary>
+    private static IEnumerator CheckWorkersInDanger()
+    {
+        SquadOrderRunner[] workers = Units(CharacterRoleType.Worker), fighters = Units(CharacterRoleType.Warrior, CharacterRoleType.Guard);
+        Health[] enemies = AllEnemies.Where(enemy => enemy != RoundManager.Instance.Boss).ToArray();
+        Health nearer = enemies[0], attacker = enemies[1];
+        SquadOrderRunner rival = RunnerOf(attacker);
+        void Heal()
+        {
+            foreach (SquadOrderRunner unit in workers.Concat(fighters)) unit.GetComponent<Health>().ResetHealthToMaxHealth();
+        }
+        IEnumerator GoToWork() => Until(() => workers.All(worker => worker.IsAutomatic && worker.Current == SquadOrderRunner.Order.Gather), Thinks, () => "the workers do not go to work: " + Describe(Tribe));
+
+        Require(!Automation.WorkersRetreat, "The workers must stay until the player lets them leave");
+        for (int i = 0; i < fighters.Length; i++) Put(fighters[i], Generator.CellToWorld(new Vector2Int(-2, i)));
+        for (int i = 0; i < workers.Length; i++) Put(workers[i], Home + Vector3.forward * i);
+        Automation.Set(UpgradeType.AutoGather, true);
+        yield return GoToWork();
+        for (int i = 0; i < workers.Length; i++) Put(workers[i], OnPath(3) + Vector3.forward * (i - 0.5f));
+        Post(nearer, OnPath(0), false);
+        Automation.Set(UpgradeType.AutoFight, true);
+        yield return Until(() => fighters.All(unit => unit.IsAutomatic && unit.Target == nearer), Thinks, () => "the fighters do not go to the only enemy: " + Describe(Tribe));
+        for (int i = 0; i < workers.Length; i++) Put(workers[i], OnPath(3) + Vector3.forward * (i - 0.5f));
+        Post(attacker, OnPath(4), true);
+        yield return Until(() => workers.Any(worker => rival.Target == worker.GetComponent<Health>()) && workers.Any(worker => worker.Target == attacker), 2f, () => $"nobody fights with the worker, the enemy: {rival.Current}, " + Describe(Tribe));
+        yield return Until(() => fighters.All(unit => unit.IsAutomatic && unit.Target == attacker), Thinks, () => "the fighters do not come to help the worker: " + Describe(Tribe));
+
+        // The player lets the workers leave in the middle of the fight.
+        Automation.Set(UpgradeType.AutoFight, false);
+        rival.enabled = false;
+        foreach (SquadOrderRunner fighter in fighters) Put(fighter, Generator.CellToWorld(new Vector2Int(-2, 0)));
+        attacker.ResetHealthToMaxHealth();
+        Heal();
+        SquadOrderRunner[] fighting = workers.Where(worker => worker.Current == SquadOrderRunner.Order.Attack && worker.IsAutomatic).ToArray();
+        Require(fighting.Length > 0, "No worker fights any more: " + Describe(Tribe));
+        Automation.WorkersRetreat = true;
+        Require(Automation.WorkersRetreat && fighting.All(worker => worker.Current == SquadOrderRunner.Order.Return), "The workers do not leave the fight: " + Describe(Tribe));
+        yield return InFile(slot => slot.WorkersRetreat, "The leaving workers are not in the slot file");
+        nearer.gameObject.SetActive(false);
+        yield return ComeHome("Workers who have left", workers);
+        yield return StayIdle("The way to the resources goes past an enemy", workers);
+
+        // They leave before the fight. The order of the player to gather still means to fight.
+        attacker.gameObject.SetActive(false);
+        yield return GoToWork();
+        for (int i = 0; i < workers.Length; i++) Put(workers[i], OnPath(2) + Vector3.forward * (i - 0.5f));
+        ResourceNode node = Object.FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).First(place => place.CanBeGathered && place.HasWorkerCapacity);
+        Require(workers[1].TryGather(node), "A worker has refused to gather");
+        Post(attacker, OnPath(4), false);
+        yield return Until(() =>
+        {
+            Require(workers[0].Target == null, "A worker that has to leave fights: " + Describe(Tribe));
+            return workers[0].Current == SquadOrderRunner.Order.Return && workers[1].Target == attacker;
+        }, 3f, () => "one worker must leave, the one with the order of the player must fight: " + Describe(Tribe));
+        Require(workers[1].TryReturn(), "A worker has refused to go home");
+        yield return ComeHome("Workers who have left", workers);
+        Automation.Set(UpgradeType.AutoGather, false);
+        attacker.gameObject.SetActive(false);
+        Heal();
+        Debug.Log("[RoundPlayCheck] fighters help the workers, or the workers leave");
+    }
+
+    /// <summary>Without its switch nobody fights the boss or beside it. Those on the way home turn to a new enemy.</summary>
+    private static IEnumerator CheckForbiddenBoss()
+    {
+        SquadOrderRunner[] fighters = Units(CharacterRoleType.Warrior, CharacterRoleType.Guard);
+        Health boss = RoundManager.Instance.Boss;
+        Health[] enemies = AllEnemies.Where(enemy => enemy != boss).ToArray();
+        Vector3 lair = boss.transform.position;
+        for (int i = 0; i < fighters.Length; i++) Put(fighters[i], Home + Vector3.forward * i);
+        boss.gameObject.SetActive(false);
+        RunnerOf(boss).enabled = false;
+        Post(enemies[0], lair + Vector3.right * 2.5f, false);
+        Automation.Set(UpgradeType.AutoFight, true);
+        Learn(UpgradeType.AutoBoss);
+        Require(!Automation.IsOn(UpgradeType.AutoBoss), "The fight with the boss must wait for the player");
+        yield return StayIdle("The only enemy stands beside the boss asleep in the fog", fighters);
+        boss.gameObject.SetActive(true);
+        yield return StayIdle("The only enemy stands beside the boss", fighters);
+        Automation.Set(UpgradeType.AutoBoss, true);
+        yield return Until(() => fighters.All(unit => unit.Target == boss || unit.Target == enemies[0]), Thinks, () => "nobody goes to the boss and its neighbour: " + Describe(Tribe));
+
+        // The switch goes off in the middle of the fight. One was sent by the automation or has started the fight itself, the other has the order of the player.
+        enemies[0].gameObject.SetActive(false);
+        foreach (bool itself in new[] { false, true })
+        {
+            Automation.Set(UpgradeType.AutoBoss, true);
+            for (int i = 0; i < fighters.Length; i++) Put(fighters[i], lair + new Vector3(i * 3f - 1.5f, 0f, -1f));
+            yield return Until(() => fighters.All(unit => unit.Target == boss), Thinks, () => "nobody fights with the boss: " + Describe(Tribe));
+            Require(fighters[1].TryAttack(boss), "A guard has refused to attack the boss");
+            if (itself)
+                yield return Until(() =>
+                {
+                    boss.ResetHealthToMaxHealth();
+                    if (fighters[0].IsSentTo(boss)) fighters[0].CancelOrder();
+                    return fighters[0].Target == boss && !fighters[0].IsSentTo(boss);
+                }, Thinks, () => "a free fighter does not start the fight with the allowed boss: " + Describe(Tribe));
+            else Require(fighters[0].IsAutomatic && fighters[0].IsSentTo(boss), "The automation has not sent the fighter to the boss: " + Describe(Tribe));
+            Automation.Set(UpgradeType.AutoBoss, false);
+            for (float end = Time.time + 2f; Time.time < end;)
+            {
+                boss.ResetHealthToMaxHealth();
+                Require(fighters[0].Current == SquadOrderRunner.Order.Return && fighters[1].IsSentTo(boss), $"The fighter must go home (fight started by itself: {itself}), the one of the player must stay: " + Describe(Tribe));
+                yield return null;
+            }
+        }
+
+        // A free fighter beside the boss does not start the fight either.
+        fighters[1].CancelOrder();
+        yield return Until(() =>
+        {
+            Require(fighters.All(unit => unit.Target == null), "A fighter has started a fight with the boss itself: " + Describe(Tribe));
+            return fighters.All(unit => unit.Current == SquadOrderRunner.Order.Return);
+        }, Thinks, () => "a free fighter stays at the boss: " + Describe(Tribe));
+        Put(fighters[0], OnPath(5));
+        Post(enemies[1], OnPath(2), false);
+        yield return Until(() => fighters.All(unit => unit.Target == enemies[1]), Thinks, () => "those on the way home do not turn to a new enemy: " + Describe(Tribe));
+        Require(!RoundManager.Instance.IsAtBase(fighters[0].GetComponent<CharacterRoleProfile>()), "The fighter has been at home first: " + Describe(Tribe));
+
+        Automation.Set(UpgradeType.AutoFight, false);
+        for (int i = 0; i < fighters.Length; i++) Put(fighters[i], Home + Vector3.forward * i);
+        foreach (Health enemy in enemies)
+        {
+            enemy.ResetHealthToMaxHealth();
+            enemy.gameObject.SetActive(false);
+        }
+        boss.ResetHealthToMaxHealth();
+        Debug.Log("[RoundPlayCheck] nobody fights at the boss without its switch");
+    }
+
+    private static IEnumerator CheckAutoFighting()
+    {
+        SquadOrderRunner[] fighters = Units(CharacterRoleType.Warrior, CharacterRoleType.Guard);
+        Require(Automation.UnitsOf(UpgradeType.AutoBoss).Select(RunnerOf).SequenceEqual(fighters), "Warriors and guards fight with the boss");
+        Health boss = RoundManager.Instance.Boss;
+        List<Health> enemies = AllEnemies.Where(enemy => enemy != boss).ToList();
+        for (int i = 0; i < enemies.Count; i++) enemies[i].transform.position = OnPath(2 + i * 3) + Vector3.up * enemies[i].transform.position.y;
+        foreach (Health enemy in enemies.Append(boss))
+        {
+            RunnerOf(enemy).enabled = false; // how long the fight takes must not depend on their hits
+            enemy.gameObject.SetActive(true);
+        }
+
+        int souls = Souls;
+        Automation.Set(UpgradeType.AutoFight, true);
+        IEnumerator GoToNearest() => Until(() => fighters.All(unit => unit.Target == enemies[0]), Thinks, () => "the fighters do not go to the nearest enemy: " + Describe(Tribe));
+        yield return GoToNearest();
+        Automation.Set(UpgradeType.AutoBoss, true);
+        Automation.Set(UpgradeType.AutoBoss, false);
+        Require(fighters.All(unit => unit.IsSentTo(enemies[0])), "Only the attack on the boss must be cancelled: " + Describe(Tribe));
+        Require(fighters[1].TryAttack(enemies[0]), "A guard has refused to attack");
+        Automation.Set(UpgradeType.AutoFight, false);
+        Require(fighters[1].IsSentTo(enemies[0]), "The order of the player was cancelled: " + Describe(Tribe));
+        yield return StayIdle("The fighters are switched off", fighters[0]);
+        Automation.Set(UpgradeType.AutoFight, true);
+        yield return GoToNearest();
+        yield return Until(() =>
+        {
+            Require(fighters.All(unit => unit.Target != boss), "Nobody has allowed to attack the boss: " + Describe(Tribe));
+            return enemies.All(enemy => !enemy || enemy.CurrentHealth <= 0f);
+        }, 60f, () => "the enemies are still alive: " + Describe(Tribe));
+        Require(enemies.Count == 2 && Souls == souls + 2 && SaveSlot.Current.EnemiesKilled == Souls, $"{Souls - souls} souls for {enemies.Count} enemies, {SaveSlot.Current.EnemiesKilled} are dead");
+        yield return ComeHome("Fighters without enemies", fighters);
+
+        yield return StayIdle("Nobody has allowed to attack the boss", fighters);
+        Require(FogOfWar.Current.IsOpen(boss.transform.position) && boss.CurrentHealth == boss.MaximumHealth, "The boss must be out of the fog and unhurt");
+        Automation.Set(UpgradeType.AutoBoss, true);
+        yield return SwitchesInFile();
+        yield return Until(() => fighters.All(unit => unit.Target == boss), Thinks, () => "nobody goes to the boss: " + Describe(Tribe));
+        Automation.Set(UpgradeType.AutoBoss, false);
+        Require(fighters.All(unit => unit.Current == SquadOrderRunner.Order.Return), "Those who go to the boss must go home: " + Describe(Tribe));
+        Automation.Set(UpgradeType.AutoBoss, true);
+        Debug.Log($"[RoundPlayCheck] automatic fights work, {Souls} souls");
+    }
+
+    /// <summary>There is work for everybody, but the tribe goes home, the round is lost or there is none.</summary>
+    private static IEnumerator CheckSilentAutomation()
+    {
+        var rounds = RoundManager.Instance;
+        SquadOrderRunner[] fighters = Units(CharacterRoleType.Warrior, CharacterRoleType.Guard), workers = Units(CharacterRoleType.Worker);
+        void RequireWork() => Require(Automation.IsOn(UpgradeType.AutoGather) && Object.FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).Any(node => node.CanBeGathered && FogOfWar.Current.IsOpen(node.transform.position)), "There is nothing to be silent about");
+
+        Put(fighters[0], OnPath(15)); // the round is not closed until the last one is at home
+        rounds.ReturnToBase();
+        Automation.Set(UpgradeType.AutoGather, true);
+        RequireWork();
+        yield return ComeHome("Workers called home", workers);
+        yield return StayIdle("The tribe goes home", workers);
+        Require(rounds.State == RoundManager.RoundState.Returning && fighters[0].Current == SquadOrderRunner.Order.Return, $"{rounds.State}, the last one must be on its way home: " + Describe(Tribe));
+        int souls = Souls;
+        KillBoss(80, 0);
+        yield return RequireSoul(souls);
+
+        rounds.ContinueRound();
+        foreach (var unit in Tribe.ToList()) unit.Character.CharacterHealth.Kill();
+        yield return Until(() => rounds.State == RoundManager.RoundState.Lost, 20f, "the round goes on without the tribe");
+        SquadOrderRunner worker = RunnerOf(CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Worker).transform);
+        yield return null;
+        RequireWork();
+        yield return StayIdle("The round is lost", worker);
+
+        rounds.CloseLostRound();
+        yield return Until(() => rounds.State == RoundManager.RoundState.AtBase, 20f, "the lost round was not closed");
+        ResourceNode node = PutWood(Generator.CellToWorld(new Vector2Int(2, 2)));
+        yield return null;
+        RequireWork();
+        yield return StayIdle("There is no round", worker);
+        Object.Destroy(node.gameObject);
+        Require(SwitchedOn == "AutomationPanel AutoGather AutoFight AutoBoss", $"All switches must be on, now it is '{SwitchedOn}'");
+        yield return ReloadSwitches(RoundManager.RoundState.AtBase);
+        Debug.Log($"[RoundPlayCheck] the automation is silent without a round, {Souls} souls");
     }
 
     // ===== Defeat =====
@@ -1049,6 +1586,21 @@ public static class RoundPlayCheck
     }
 
     // ===== Helpers =====
+
+    private static ResourceNode PutWood(Vector3 place)
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<ResourceNode>("Assets/Prefabs/Resources/ResourceWood.prefab");
+        return Object.Instantiate(prefab, place + Vector3.up * prefab.transform.position.y, Quaternion.identity);
+    }
+
+    /// <summary>Moves a unit at once, its height stays.</summary>
+    private static void Put(Component unit, Vector3 place)
+    {
+        var body = unit.GetComponent<CharacterController>();
+        body.enabled = false; // it would bring the unit back
+        unit.transform.position = new Vector3(place.x, unit.transform.position.y, place.z);
+        body.enabled = true;
+    }
 
     private static string Describe(IEnumerable<CharacterRoleProfile> units) => string.Join("; ", units.Select(unit =>
     {

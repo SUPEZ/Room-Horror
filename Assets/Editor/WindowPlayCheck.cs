@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -15,7 +16,8 @@ using static PlayCheck;
 
 /// <summary>
 /// Drags, resizes and reads the windows of the desktop in Play Mode (docs-roomhorror/specs/desktop-ui.md, UI-1…UI-7 and UI-9…UI-12),
-/// walks over the tree of upgrades (docs-roomhorror/specs/upgrades.md, UPG-1…UPG-8, UPG-13 and UPG-15).
+/// walks over the tree of upgrades (docs-roomhorror/specs/upgrades.md, UPG-1…UPG-8, UPG-13 and UPG-15)
+/// and over the window of the automation (docs-roomhorror/specs/automation.md, AUT-1…AUT-3).
 /// Run it from the menu or with -batchmode -executeMethod WindowPlayCheck.Run. It uses its own save slot.
 /// </summary>
 [InitializeOnLoad]
@@ -71,8 +73,10 @@ public static class WindowPlayCheck
         yield return CheckShare();
         yield return CheckIcons();
         CheckStoredPlaces();
+        CheckOldWidth();
         yield return CheckReset();
         yield return CheckUpgrades();
+        yield return CheckAutomation(); // after the upgrades: they need a tree with nothing learnt
         CheckMessageBox();
     }
 
@@ -445,13 +449,16 @@ public static class WindowPlayCheck
     private static void CheckResources()
     {
         ResourceUiView[] cells = Window("Resources").GetComponentsInChildren<ResourceUiView>();
-        Require(cells.Select(cell => cell.ResourceType).OrderBy(type => type).SequenceEqual(Price.Types.OrderBy(type => type)),
+        Require(cells.Select(cell => cell.ResourceType).OrderBy(type => type).SequenceEqual(Price.Types.Append(ResourceType.Souls).OrderBy(type => type)),
             "the resource window has other cells: " + string.Join(", ", cells.Select(cell => cell.ResourceType)));
         foreach (ResourceUiView cell in cells)
         {
             Require(Field<Image>(cell, "_iconImage").sprite && Field<Image>(cell, "_iconImage").enabled, $"{cell.ResourceType} has no picture");
             Require(Field<TMP_Text>(cell, "_displayNameText").text != "", $"{cell.ResourceType} has no name");
             Require(Field<TMP_Text>(cell, "_amountText").text == CollectedResourcesManager.Instance.GetAmount(cell.ResourceType).ToString(), $"{cell.ResourceType} shows a wrong amount");
+            var mask = (RectTransform)cell.GetComponentInParent<RectMask2D>().transform;
+            Rect drawn = In(mask, cell.transform, ((RectTransform)cell.transform).rect);
+            Require(drawn.xMin >= mask.rect.xMin - 1f && drawn.xMax <= mask.rect.xMax + 1f && drawn.yMin >= mask.rect.yMin - 1f && drawn.yMax <= mask.rect.yMax + 1f, $"{cell.ResourceType} is cut off: {drawn} in {mask.rect}");
         }
     }
 
@@ -463,11 +470,11 @@ public static class WindowPlayCheck
         Home();
         foreach (DesktopWindow window in Windows) s_desktop.Close(window);
         int number = 0;
-        foreach (DesktopIcon icon in Icons)
+        foreach (DesktopIcon icon in Icons.Where(icon => icon.gameObject.activeSelf)) // some appear with an upgrade
         {
             DesktopWindow window = Window(icon.name.Replace(" Icon", "") switch
             {
-                "Данж-мастер" => "Dungeon Master", "Отряд" => "Squad", "Кон" => "Round", "Карта" => "Map", "Ресурсы" => "Resources", "Улучшения" => "Upgrades", _ => "Settings"
+                "Данж-мастер" => "Dungeon Master", "Отряд" => "Squad", "Кон" => "Round", "Карта" => "Map", "Ресурсы" => "Resources", "Улучшения" => "Upgrades", "Автоматизация" => "Automation", _ => "Settings"
             });
 
             Vector2 from = ToScreen(icon, icon.Rect.center);
@@ -527,6 +534,33 @@ public static class WindowPlayCheck
         for (int i = 0; i < items.Length; i++)
             Require(Vector2.Distance(items[i].Rect.position, stored[i].position) < 0.51f && Vector2.Distance(items[i].Rect.size, stored[i].size) < Epsilon,
                 $"{items[i].name} is not where it was left: {items[i].Rect} instead of {stored[i]}");
+    }
+
+    /// <summary>The window of the resources was made for three of them. A player who has only moved it sees the fourth, a chosen width stays.</summary>
+    private static void CheckOldWidth()
+    {
+        const string key = "RoomHorror.Settings";
+        bool had = PlayerPrefs.HasKey(key);
+        string players = PlayerPrefs.GetString(key);
+        MethodInfo load = typeof(GameSettings).GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic);
+        try
+        {
+            foreach ((string name, float before, float after) in new[] { ("Resources Window", 356f, 471f), ("Resources Window", 300f, 300f), ("Map Window", 356f, 356f) })
+            {
+                var old = new GameSettings.Data();
+                old.Places.Add(new GameSettings.StoredPlace { Name = name, Place = new ScreenPlace { Gap = new Vector2(40f, 50f), Size = new Vector2(before, 74f) } });
+                PlayerPrefs.SetString(key, JsonUtility.ToJson(old));
+                ScreenPlace place = ((GameSettings.Data)load.Invoke(null, null)).Places.Single().Place;
+                Require(place.Size == new Vector2(after, 74f) && place.Gap == new Vector2(40f, 50f), $"{name} of the width {before} is read as {place.Size} at {place.Gap}");
+            }
+        }
+        finally
+        {
+            if (had) PlayerPrefs.SetString(key, players);
+            else PlayerPrefs.DeleteKey(key);
+        }
+        var home = Field<ScreenPlace>(Window("Resources"), "_home");
+        Require(home.Size.x == 471f, $"the window of the resources is {home.Size.x} wide at first, GameSettings gives 471 to old places");
     }
 
     // ===== UI-11 =====
@@ -719,6 +753,135 @@ public static class WindowPlayCheck
         Require(hits.Count > 0, $"nothing under the pointer at {at}");
         pointer.pointerCurrentRaycast = hits[0];
         ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, pointer, ExecuteEvents.scrollHandler);
+    }
+
+    // ===== Automation =====
+
+    private static IEnumerator CheckAutomation()
+    {
+        yield return SetScreen(Screens[0], 0f);
+        Home();
+        foreach (DesktopWindow other in Windows) s_desktop.Close(other);
+        DesktopWindow window = Window("Automation");
+        var view = window.GetComponent<AutomationWindow>();
+        GameObject icon = s_desktop.transform.Find("Icons/Автоматизация Icon").gameObject;
+        Toggle Switch(UpgradeType type) => window.transform.Find("Page/Rows/" + type).GetComponent<Toggle>();
+        TMP_Text Status(UpgradeType type) => window.transform.Find("Page/Rows/" + type + " Status").GetComponent<TMP_Text>();
+        void Click(Component thing)
+        {
+            var rect = (RectTransform)thing.transform;
+            Vector2 at = RectTransformUtility.WorldToScreenPoint(s_camera, rect.TransformPoint(rect.rect.center));
+            Mouse(at, at);
+        }
+        var retreat = window.transform.Find("Page/Rows/WorkersRetreat").GetComponent<Toggle>();
+        var retreatStatus = window.transform.Find("Page/Rows/WorkersRetreat Status").GetComponent<TMP_Text>();
+        bool Stored(UpgradeType type)
+        {
+            SaveSlot.Flush();
+            string file = Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json"); // the disk, not the memory
+            return JsonUtility.FromJson<SaveSlot>(File.ReadAllText(file)).Automation.Contains(type.ToString());
+        }
+        void RequireClosed(UpgradeType type) => Require(!Switch(type).interactable && !Switch(type).isOn && Status(type).text == Loc.T("изучите в дереве улучшений"),
+            $"the row {type} of a node that is not learnt is not grey: {Switch(type).interactable}, {Switch(type).isOn}, {Status(type).text}");
+        void Learn(UpgradeType type)
+        {
+            UpgradeTree.Node node = Upgrades.Current.Tree.Nodes.First(candidate => candidate.Type == type);
+            foreach (UpgradeTree.Node before in Upgrades.Current.Missing(node).ToArray()) Learn(before.Type);
+            Require(Upgrades.Has(type) || Upgrades.Current.TryLearn(node), $"{type} cannot be learnt");
+        }
+
+        // AUT-1, AUT-2: nothing before the node
+        Require(!icon.activeSelf, "the icon of the automation is there before its node");
+        s_desktop.Open(window);
+        yield return new WaitForSecondsRealtime(0.4f);
+        foreach (UpgradeType type in Automation.Switches)
+        {
+            RequireClosed(type);
+            Click(Switch(type).targetGraphic);
+            Require(!Switch(type).isOn && !Stored(type), $"a grey switch can be pressed: {type}");
+        }
+        Click(retreat.targetGraphic);
+        Require(!retreat.interactable && !retreat.isOn && !SaveSlot.Current.WorkersRetreat && retreatStatus.text == Loc.T("изучите в дереве улучшений"), $"the leaving workers without their node: {retreatStatus.text}");
+        s_desktop.Close(window);
+
+        SaveSlot.Current.Scholarship = 100000;
+        foreach (ResourceType type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 100000);
+        Learn(UpgradeType.AutomationPanel);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(icon.activeSelf, "the learnt panel does not show its icon");
+        Click(icon.transform);
+        Require(window.gameObject.activeSelf, "a click on the icon does not open the automation");
+        yield return new WaitForSecondsRealtime(0.4f);
+        UpgradeType scouts = UpgradeType.AutomationPanel;
+        Require(Switch(scouts).interactable && Switch(scouts).isOn, "the scouts are not switched on by their node");
+        foreach (UpgradeType type in Automation.Switches.Skip(1)) RequireClosed(type);
+        Require(Status(scouts).text == Loc.T("таких юнитов нет"), $"a tribe without scouts: {Status(scouts).text}");
+
+        // AUT-3: the mouse switches, the slot remembers
+        foreach (bool isOn in new[] { false, true })
+        {
+            Click(Switch(scouts).targetGraphic);
+            Require(Switch(scouts).isOn == isOn && Automation.IsOn(scouts) == isOn && Stored(scouts) == isOn, $"a click has not switched the scouts to {isOn}");
+        }
+
+        foreach (UpgradeType type in Automation.Switches) Learn(type);
+        yield return new WaitForSecondsRealtime(0.4f);
+        foreach (UpgradeType type in Automation.Switches)
+            Require(Switch(type).interactable && Switch(type).isOn == (type != UpgradeType.AutoBoss), $"{type} after the whole branch: {Switch(type).interactable}, {Switch(type).isOn}");
+        int workers = Automation.UnitsOf(UpgradeType.AutoGather).Count();
+        Require(workers > 0 && Status(UpgradeType.AutoGather).text == Loc.F("ждут: {0}", workers), $"{workers} waiting workers are told as: {Status(UpgradeType.AutoGather).text}");
+        Automation.UnitsOf(UpgradeType.AutoGather).First().GetComponent<CharacterProvider>().TakeControl();
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(Status(UpgradeType.AutoGather).text.StartsWith(Loc.F("под управлением: {0}", 1)), $"a worker under direct control is told as: {Status(UpgradeType.AutoGather).text}");
+        CameraManager.Instance.ToggleMode();
+        Automation.Set(UpgradeType.AutoBoss, true);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(Switch(UpgradeType.AutoBoss).isOn, "the window does not show a switch turned on elsewhere");
+        Automation.Set(UpgradeType.AutoBoss, false);
+
+        // AUT-19: nobody goes to the boss without the fighters. AUT-21: the switch of the workers has no node of its own.
+        Automation.Set(UpgradeType.AutoFight, false);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(!Switch(UpgradeType.AutoBoss).interactable && Status(UpgradeType.AutoBoss).text == Loc.T("сначала включите «Воины бьют сами»"), $"the boss without the fighters: {Status(UpgradeType.AutoBoss).text}");
+        Require(retreat.interactable && !retreat.isOn && retreatStatus.text == Loc.T("дерутся одни: «Воины бьют сами» снята"), $"the workers without the fighters: {retreatStatus.text}");
+        Automation.Set(UpgradeType.AutoFight, true);
+        foreach (bool isOn in new[] { true, false })
+        {
+            Click(retreat.targetGraphic);
+            yield return new WaitForSecondsRealtime(0.4f);
+            SaveSlot.Flush();
+            bool stored = JsonUtility.FromJson<SaveSlot>(File.ReadAllText(Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json"))).WorkersRetreat;
+            Require(retreat.isOn == isOn && Automation.WorkersRetreat == isOn && stored == isOn && retreatStatus.text == Loc.T(isOn ? "увидев врага, идут на базу" : "дерутся, воины идут на подмогу"),
+                $"a click has not switched the leaving workers to {isOn}: {retreatStatus.text}");
+        }
+
+        // Texts in the smallest window, with a long but ordinary mix of what the units do.
+        window.Put(new Rect(window.Rect.position, Minimum(window)));
+        var problems = new List<string>();
+        foreach (var language in new[] { Loc.Language.Russian, Loc.Language.English })
+        {
+            GameSettings.Current.Language = language;
+            GameSettings.Save();
+            yield return new WaitForSecondsRealtime(0.4f);
+            view.enabled = false;
+            foreach (UpgradeType type in Automation.Switches)
+                Status(type).text = string.Join(", ", Loc.F("разведывают: {0}", 12), Loc.F("возвращаются: {0}", 12), Loc.F("под управлением: {0}", 1), Loc.F("ждут: {0}", 12));
+            retreatStatus.text = Loc.T("дерутся одни: «Воины бьют сами» снята");
+            Render();
+            foreach (TMP_Text text in window.GetComponentsInChildren<TMP_Text>())
+            {
+                Vector2 size = text.rectTransform.rect.size, needs = text.GetPreferredValues(text.text, size.x, 0f);
+                bool wraps = text.overflowMode == TextOverflowModes.Ellipsis;
+                if ((!wraps && needs.x > size.x + 1f) || needs.y > size.y + 1f) problems.Add($"{language}: \"{text.text}\" needs {needs}, has {size}");
+            }
+            FindOutside(window, $"{language}, automation", problems);
+            view.enabled = true;
+        }
+        GameSettings.Current.Language = Loc.Language.Russian;
+        GameSettings.Save();
+        Require(problems.Count == 0, "texts of the automation do not fit:\n" + string.Join("\n", problems));
+
+        yield return CheckIcons(); // with the new icon
     }
 
     // ===== Message box =====

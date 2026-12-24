@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using GameResources;
 using MoreMountains.Tools;
 using MoreMountains.TopDownEngine;
@@ -60,6 +61,21 @@ public class SquadOrderRunner : MonoBehaviour
     /// <summary>What the unit is doing now.</summary>
     public Order Current { get; private set; }
 
+    /// <summary>Whom it attacks now, null when it does not fight.</summary>
+    public Health Target => _enemy;
+
+    /// <summary>The order came from Automation. Any other order takes the mark away.</summary>
+    public bool IsAutomatic { get; set; }
+
+    /// <summary>It was sent to this enemy, it has not started the fight itself.</summary>
+    public bool IsSentTo(Health enemy) => Current == Order.Attack && !_onItsOwn && _enemy == enemy;
+
+    /// <summary>A scout on its way into the fog, when the tribe has learnt it: nobody chooses it as a target and it starts no fights.</summary>
+    public bool IsHidden => Current == Order.Explore && _profile && _profile.Role == CharacterRoleType.Scout && Upgrades.Has(UpgradeType.Stealth);
+
+    /// <summary>A unit that has started a fight itself follows its enemy so far from its post.</summary>
+    public float ChaseRadius => _sightRadius * 2f;
+
     public int Damage
     {
         get => _damage;
@@ -89,6 +105,32 @@ public class SquadOrderRunner : MonoBehaviour
     private void Start() => _post = transform.position;
 
     // ===== Orders =====
+
+    /// <summary>A refused order writes to the log, these questions do not.</summary>
+    public bool CanReach(Vector3 point) => Reachable(point, out _, out _);
+
+    /// <summary>Does the way to this point pass one of the enemies so near that it can see the unit?</summary>
+    public bool WouldMeet(Vector3 point, List<Health> enemies, float sight)
+    {
+        if (!Reachable(point, out _, out _)) return false;
+        Vector3[] corners = _probe.corners;
+        foreach (Health enemy in enemies)
+            for (int i = 1; i < corners.Length; i++)
+            {
+                Vector3 place = enemy.transform.position, leg = corners[i] - corners[i - 1];
+                Vector3 nearest = corners[i - 1] + leg * Mathf.Clamp01(Vector3.Dot(place - corners[i - 1], leg) / Mathf.Max(leg.sqrMagnitude, 0.0001f));
+                nearest.y = place.y;
+                if ((nearest - place).sqrMagnitude < sight * sight && !Physics.Linecast(nearest, place, 1 << WallLayer)) return true;
+            }
+        return false;
+    }
+
+    public bool CanExplore()
+    {
+        if (FindFog(out _)) return true;
+        if (FogOfWar.Current) FogOfWar.Current.ForgetGoal(this);
+        return false;
+    }
 
     /// <summary>Walks to the nearest resource it can see. Without one it searches in the fog, and it never stops working on its own.</summary>
     public bool TryProspect()
@@ -196,7 +238,22 @@ public class SquadOrderRunner : MonoBehaviour
         _exploring = _prospecting = false;
         if (!_onItsOwn) _post = transform.position;
         _onItsOwn = false;
+        IsAutomatic = false;
         Current = Order.None;
+    }
+
+    /// <summary>Takes back an order of the automation. A fight the unit has started itself goes on, but there is no work to return to.</summary>
+    public void CancelAutomatic()
+    {
+        if (!IsAutomatic) return;
+        if (!_onItsOwn)
+        {
+            CancelOrder();
+            return;
+        }
+        IsAutomatic = false;
+        _node = null;
+        _exploring = false;
     }
 
     private bool Reject(string order, string reason)
@@ -209,7 +266,7 @@ public class SquadOrderRunner : MonoBehaviour
     {
         Release();
         _onItsOwn = onItsOwn;
-        if (!onItsOwn) _exploring = _prospecting = false; // a new order of the player replaces everything
+        if (!onItsOwn) _exploring = _prospecting = IsAutomatic = false; // a new order replaces everything
         _nextThink = 0f;
         if (_brain)
         {
@@ -261,7 +318,7 @@ public class SquadOrderRunner : MonoBehaviour
                 if (!LookForEnemy()) UpdateGathering();
                 break;
             case Order.Explore:
-                if (!LookForEnemy()) UpdateExploring();
+                if (IsHidden || !LookForEnemy()) UpdateExploring();
                 break;
             case Order.Attack:
                 UpdateAttack();
@@ -291,7 +348,11 @@ public class SquadOrderRunner : MonoBehaviour
         else if (!walking || FogOfWar.Current.IsOpen(_destination))
         {
             if (FindFog(out Vector3 destination)) WalkTo(destination);
-            else CancelOrder(); // everything is open, or the round is over
+            else
+            {
+                CancelOrder(); // everything is open, or the round is over
+                Automation.SendHome(this);
+            }
         }
     }
 
@@ -455,6 +516,12 @@ public class SquadOrderRunner : MonoBehaviour
 
         if (Time.time < _nextThink) return;
         _nextThink = Time.time + 1f; // all places at the nodes may be taken, then the unit asks again
+        if (IsAutomatic && !(_node && _node.isActiveAndEnabled && _node.CanBeGathered && _node.HasWorkerCapacity))
+        {
+            CancelOrder(); // the automation chooses the next resource, it looks at the guards
+            return;
+        }
+
         ResourceNode node = FindFreeNode(out bool anythingLeft);
         if (node)
         {
@@ -514,6 +581,7 @@ public class SquadOrderRunner : MonoBehaviour
         _nextLook = Time.time + ThinkInterval;
         Health enemy = FindEnemy();
         if (!enemy) return false;
+        if (Automation.TryRetreat(this)) return true;
 
         if (Current == Order.Gather || Current == Order.Explore) _post = transform.position;
         Begin(Order.Attack, true);
@@ -532,7 +600,7 @@ public class SquadOrderRunner : MonoBehaviour
         for (int i = 0; i < count; i++)
         {
             var health = Seen[i].GetComponentInParent<Health>();
-            if (!health || health.CurrentHealth <= 0) continue;
+            if (!health || health.CurrentHealth <= 0 || IsUnseen(health) || Automation.Avoids(this, health)) continue;
             float distance = (health.transform.position - transform.position).sqrMagnitude;
             if (distance >= bestDistance || Physics.Linecast(transform.position, health.transform.position, 1 << WallLayer)) continue;
             if (!Reachable(health.transform.position, out _, out _)) continue;
@@ -542,11 +610,13 @@ public class SquadOrderRunner : MonoBehaviour
         return best;
     }
 
+    private static bool IsUnseen(Health unit) => unit.TryGetComponent(out SquadOrderRunner runner) && runner.IsHidden;
+
     private void UpdateAttack()
     {
-        bool enemyIsGone = !_enemy || !_enemy.isActiveAndEnabled || _enemy.CurrentHealth <= 0 || !_weapon.CurrentWeapon;
+        bool enemyIsGone = !_enemy || !_enemy.isActiveAndEnabled || _enemy.CurrentHealth <= 0 || !_weapon.CurrentWeapon || IsUnseen(_enemy);
         // A unit that has started the fight itself must not be lured away from its post.
-        if (enemyIsGone || (_onItsOwn && Vector3.Distance(_enemy.transform.position, _post) > _sightRadius * 2f))
+        if (enemyIsGone || (_onItsOwn && Vector3.Distance(_enemy.transform.position, _post) > ChaseRadius))
         {
             EndFight();
             return;
@@ -575,10 +645,11 @@ public class SquadOrderRunner : MonoBehaviour
     /// <summary>Back to the work the fight has interrupted.</summary>
     private void Resume(Order order)
     {
-        bool exploring = _exploring, prospecting = _prospecting;
+        bool exploring = _exploring, prospecting = _prospecting, automatic = IsAutomatic;
         Begin(order);
         _exploring = exploring;
         _prospecting = prospecting;
+        IsAutomatic = automatic;
     }
 
     private void EndFight()
