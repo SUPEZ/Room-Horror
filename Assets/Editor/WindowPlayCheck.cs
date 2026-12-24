@@ -73,6 +73,7 @@ public static class WindowPlayCheck
         yield return CheckShare();
         yield return CheckIcons();
         CheckStoredPlaces();
+        CheckOldWidth();
         yield return CheckReset();
         yield return CheckUpgrades();
         yield return CheckAutomation(); // after the upgrades: they need a tree with nothing learnt
@@ -535,6 +536,33 @@ public static class WindowPlayCheck
                 $"{items[i].name} is not where it was left: {items[i].Rect} instead of {stored[i]}");
     }
 
+    /// <summary>The window of the resources was made for three of them. A player who has only moved it sees the fourth, a chosen width stays.</summary>
+    private static void CheckOldWidth()
+    {
+        const string key = "RoomHorror.Settings";
+        bool had = PlayerPrefs.HasKey(key);
+        string players = PlayerPrefs.GetString(key);
+        MethodInfo load = typeof(GameSettings).GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic);
+        try
+        {
+            foreach ((string name, float before, float after) in new[] { ("Resources Window", 356f, 471f), ("Resources Window", 300f, 300f), ("Map Window", 356f, 356f) })
+            {
+                var old = new GameSettings.Data();
+                old.Places.Add(new GameSettings.StoredPlace { Name = name, Place = new ScreenPlace { Gap = new Vector2(40f, 50f), Size = new Vector2(before, 74f) } });
+                PlayerPrefs.SetString(key, JsonUtility.ToJson(old));
+                ScreenPlace place = ((GameSettings.Data)load.Invoke(null, null)).Places.Single().Place;
+                Require(place.Size == new Vector2(after, 74f) && place.Gap == new Vector2(40f, 50f), $"{name} of the width {before} is read as {place.Size} at {place.Gap}");
+            }
+        }
+        finally
+        {
+            if (had) PlayerPrefs.SetString(key, players);
+            else PlayerPrefs.DeleteKey(key);
+        }
+        var home = Field<ScreenPlace>(Window("Resources"), "_home");
+        Require(home.Size.x == 471f, $"the window of the resources is {home.Size.x} wide at first, GameSettings gives 471 to old places");
+    }
+
     // ===== UI-11 =====
 
     private static IEnumerator CheckReset()
@@ -745,6 +773,8 @@ public static class WindowPlayCheck
             Vector2 at = RectTransformUtility.WorldToScreenPoint(s_camera, rect.TransformPoint(rect.rect.center));
             Mouse(at, at);
         }
+        var retreat = window.transform.Find("Page/Rows/WorkersRetreat").GetComponent<Toggle>();
+        var retreatStatus = window.transform.Find("Page/Rows/WorkersRetreat Status").GetComponent<TMP_Text>();
         bool Stored(UpgradeType type)
         {
             SaveSlot.Flush();
@@ -770,6 +800,8 @@ public static class WindowPlayCheck
             Click(Switch(type).targetGraphic);
             Require(!Switch(type).isOn && !Stored(type), $"a grey switch can be pressed: {type}");
         }
+        Click(retreat.targetGraphic);
+        Require(!retreat.interactable && !retreat.isOn && !SaveSlot.Current.WorkersRetreat && retreatStatus.text == Loc.T("изучите в дереве улучшений"), $"the leaving workers without their node: {retreatStatus.text}");
         s_desktop.Close(window);
 
         SaveSlot.Current.Scholarship = 100000;
@@ -807,6 +839,22 @@ public static class WindowPlayCheck
         Require(Switch(UpgradeType.AutoBoss).isOn, "the window does not show a switch turned on elsewhere");
         Automation.Set(UpgradeType.AutoBoss, false);
 
+        // AUT-19: nobody goes to the boss without the fighters. AUT-21: the switch of the workers has no node of its own.
+        Automation.Set(UpgradeType.AutoFight, false);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(!Switch(UpgradeType.AutoBoss).interactable && Status(UpgradeType.AutoBoss).text == Loc.T("сначала включите «Воины бьют сами»"), $"the boss without the fighters: {Status(UpgradeType.AutoBoss).text}");
+        Require(retreat.interactable && !retreat.isOn && retreatStatus.text == Loc.T("дерутся одни: «Воины бьют сами» снята"), $"the workers without the fighters: {retreatStatus.text}");
+        Automation.Set(UpgradeType.AutoFight, true);
+        foreach (bool isOn in new[] { true, false })
+        {
+            Click(retreat.targetGraphic);
+            yield return new WaitForSecondsRealtime(0.4f);
+            SaveSlot.Flush();
+            bool stored = JsonUtility.FromJson<SaveSlot>(File.ReadAllText(Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json"))).WorkersRetreat;
+            Require(retreat.isOn == isOn && Automation.WorkersRetreat == isOn && stored == isOn && retreatStatus.text == Loc.T(isOn ? "увидев врага, идут на базу" : "дерутся, воины идут на подмогу"),
+                $"a click has not switched the leaving workers to {isOn}: {retreatStatus.text}");
+        }
+
         // Texts in the smallest window, with a long but ordinary mix of what the units do.
         window.Put(new Rect(window.Rect.position, Minimum(window)));
         var problems = new List<string>();
@@ -818,6 +866,7 @@ public static class WindowPlayCheck
             view.enabled = false;
             foreach (UpgradeType type in Automation.Switches)
                 Status(type).text = string.Join(", ", Loc.F("разведывают: {0}", 12), Loc.F("возвращаются: {0}", 12), Loc.F("под управлением: {0}", 1), Loc.F("ждут: {0}", 12));
+            retreatStatus.text = Loc.T("дерутся одни: «Воины бьют сами» снята");
             Render();
             foreach (TMP_Text text in window.GetComponentsInChildren<TMP_Text>())
             {
