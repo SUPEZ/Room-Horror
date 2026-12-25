@@ -14,10 +14,12 @@ How the systems connect and what must not break. Required behaviour is in `specs
 | round | `RoundManager` |
 | resources | `CollectedResourcesManager` |
 | fog | `FogOfWar` |
-| things at the base | `DungeonMaster`, `Decor` |
+| things at the base | `DungeonMaster`, `Decor`, `ScholarTables` |
 | scholarship, learnt upgrades | `Upgrades` |
 | switches of the automation | `Automation` |
+| behaviour groups | `TribeBehavior` |
 | parameters | `GameSettings` |
+| everything that sounds | `Sound` |
 | slot data | `SaveSlot` |
 
 Windows only show and ask. They keep no game state.
@@ -45,7 +47,7 @@ Windows only show and ask. They keep no game state.
 - `FogOfWar` sits on the generator object. `ShowBase` and `CoverRound` are called by `RoundManager`.
 - Opening: `FogOfWar` calls `Look` for every registered tribesman whose cell or sight has changed, `SightOf(role)` steps along linked cells of `RoundLayout`; a map find and the upgrade `OldMap` call it too. Open cells stay open.
 - Hiding: `Hide(thing, cell)` deactivates enemies, lamps, nodes and finds until the cell opens. A sleeping enemy runs no `Update` and `FindObjectsByType` does not see it.
-- Scouting: `TryGetFrontier` / `ForgetGoal`, used by `SquadOrderRunner`.
+- Scouting: `TryGetFrontier` / `ForgetGoal`, used by `SquadOrderRunner`. `OpenWalls` gives `Automation` the walls a scientist can look at.
 - The picture is one cloud triangle with `Assets/Art/Shaders/FogOfWar.shader`; it needs the camera depth texture.
 
 ## Tribe and orders (`specs/tribe-orders-combat.md`)
@@ -54,6 +56,8 @@ Windows only show and ask. They keep no game state.
 - `SquadOrderRunner`: the only executor of orders, for tribesmen (layer 9) and enemies (layer 13). Suspends `AIBrain` for the length of an order. Movement is TopDown Engine `CharacterPathfinder3D`, not `NavMeshAgent`. Move and return orders ignore enemies (that is retreat). With an attack order the unit strikes when its own enemy is in reach; when others close the way, it strikes those beside it and goes on (`Victim`). The two seconds a blow holds the unit do not count as a closed way.
 - `CharacterGatherer`: one gather cycle with a reserved `ResourceNode` slot, it walks there by its own path, without the pathfinder; unloads by itself near the dungeon master. `SquadOrderRunner` assigns it through `CharacterTaskManager.TryAssignGatherTask` (events `GatherTaskStarted` and others).
 - `SquadOrderRunner` and `CharacterGatherer` both walk from corner to corner with `SquadOrderRunner.HasPassed`: on slow frames a unit steps over a corner and would circle around it.
+- A scientist has two orders of its own, only `Automation` gives them: `Work` at a side of a table (`Table`, `Side`) and `Inspect` at a wall. At its place (`IsInPlace`) it stops at once: sliding on, it would take itself for pushed away and walk to and fro.
+- Healing: `RoundManager` heals everybody at the base once a second, `TribeMedic` those near it on top of that. A fighter is `MustHeal` from a third of its health until it is whole.
 - `CharacterTaskManager.RegisteredCharacters` is the list of the tribe. Role rules: `CharacterRoleProfile.CanAcceptTask`.
 - `UnitMenu` keeps no state: orders (`TryAttackNearest`, `TryExplore`, `TryGoToFind`, `TryProspect`), direct control, rename, recycle, properties; for things at the base move, upgrade, remove.
 - `CharacterSpawner`: creates units, adds missing components, `ApplyStats` from role, upgrades and machines.
@@ -64,30 +68,33 @@ Windows only show and ask. They keep no game state.
 - Souls (`ResourceType.Souls`) come only from `RoundManager.CountKill`, one for a dead enemy. `Price` does not know them: nothing is bought for them yet.
 - `DungeonMaster`: `Feed`, machines (`TryBuildMachine`, `TryUpgradeMachine`, `Learn`), tribesmen (`TryMakeTribesman`, `TryRecycle`). Static event `Clicked` opens its window. No event tells about changes, `DungeonMasterWindow` calls it and asks again four times a second.
 - `Decor` (same object): price list, standing things, `TryBuild`, `Remove`, stores cells as `DecorType` names.
+- `ScholarTables` (same object): any number of tables, four in a square become one big table with a place at every side. `FreePlaces` says where a scientist can stand now. `DungeonMaster` keeps only the blueprint and the price (`MachineType.ScholarTable`), there are no levels.
 - `BaseGrid`: 1 m cells, `Check` says why a place is not free. `BaseBuilding`: anything on the grid, list `All`, pushes units out after `MoveTo`.
 - `BuilderMode`: ghost and grid for a `Plan`; payment happens in `Plan.Build` on the click, so cancelling costs nothing. Both bring `Manipulator` back; there is no event, ask `enabled`.
-- Append only, their numbers are stored: `MachineType`, `ResourceType`, `CharacterRoleType`, `CorridorSide` and the bits of `RoundPerks` in the save file, `DecorType` in `CardboardFactory.prefab`, `UpgradeType` in `CardboardUpgrades.asset`.
+- Append only, their numbers are stored: `MachineType`, `ResourceType`, `CharacterRoleType`, `CorridorSide`, `TribeWork` and the bits of `RoundPerks` in the save file, `DecorType` in `CardboardFactory.prefab`, `UpgradeType` in `CardboardUpgrades.asset`, `SoundId` in `SoundTable.asset`.
 
 ## Upgrades (`specs/upgrades.md`)
 
 - `Upgrades` (on the dungeon master): scholarship, points, learnt nodes. The system that uses a node asks `Upgrades.Has(type)` or `Upgrades.Of(type)` (its number, 0 when not learnt); event `Changed`. Numbers live in `Assets/ScriptableObjects/CardboardUpgrades.asset`, not in code.
 - Nodes of the dungeon branch act through `RoundPerks`: fixed when a round starts and stored with it, so a node learnt later or a loaded slot does not change a running round. During a round ask its perks, not `Upgrades`.
-- `RoundManager` and `RoundFind` report rooms, finds and the boss with `StudyRooms`, `StudyFind`, `StudyBoss`.
+- Only scientists at work give scholarship: those in place at a table with time, at the base too, those who explore (`Inspect`) for what the tribe finds. `RoundManager` and `RoundFind` report rooms, finds and the boss with `StudyRooms`, `StudyFind`, `StudyBoss`.
 - `UpgradesWindow` only shows the tree and calls `TryLearn`.
 
-## Automation (`specs/automation.md`)
+## Automation and behaviour groups (`specs/automation.md`, `specs/behavior.md`)
 
-- `Automation` (on the dungeon master): the switches live in the slot, `IsOn` is false while the node is not learnt. `AutomationWindow` calls `Set` and `WorkersRetreat`, `Upgrades.TryLearn` calls `SwitchOnLearnt`.
+- `Automation` (on the dungeon master): the switches live in the slot, `IsOn` is false while the node is not learnt. `AutomationWindow` calls `Set`, `Upgrades.TryLearn` calls `SwitchOnLearnt`.
+- `TribeBehavior` (static): groups inside the roles, each with its work (`TribeWork`) and the checkbox «Убегать из боя» (`Flees`). The first group of a role is always there, new tribesmen come to it. The tab «Поведение» of `DungeonMasterWindow` changes them, `Automation.Restart` makes the units follow at once.
 - `Think` gives orders once a second, only in the state `Running`; on the way home `RoundManager.CallHome` does it. It takes free units and those it leads itself, never a unit with an order of the player or under direct control.
-- It has no movement of its own: orders go through `SquadOrderRunner` and get the mark `IsAutomatic`, any other order removes it. The runner asks back between two thoughts: `SendHome` (nothing left to explore), `TryRetreat` (a worker has seen an enemy), `Avoids` and `TryTurnBack` (the enemy, or the one that closes the way to it, stands at the boss nobody has allowed to fight; near is measured along the way, `WayTo`).
+- Two things need no switch: a scientist with the work `AtTable` goes to a free place at a table whenever there is one, without a round too, and a wounded fighter whose group runs away goes home until it is whole.
+- It has no movement of its own: orders go through `SquadOrderRunner` and get the mark `IsAutomatic`, any other order removes it. The runner asks back between two thoughts: `SendHome` (nothing left to explore), `TryRetreat` (a unit whose group runs away has seen an enemy), `Avoids` and `TryTurnBack` (the enemy, or the one that closes the way to it, stands at the boss its group must not fight; near is measured along the way, `WayTo`).
 - A hidden scout (`SquadOrderRunner.IsHidden`) is neither noticed nor fights, and it walks through enemies: an ambush closes the whole corridor. `CombatFeedback` makes it see-through, the grid of holes in the shader walks with the sprite (`SpriteGrid`).
 
 ## Save slots (`specs/saves.md`)
 
-- `SaveSlot`: three slots, one JSON file each in `Application.persistentDataPath`. Fields are only added; an empty value means the old behaviour. `SaveSlot.StoredRound` keeps only what the tribe has changed, the rest repeats from the seed.
-- Written by `RoundManager.SaveProgress`: every 20 s of a round, on quit, a lost tribesman, the dead boss, find, purchase, learnt upgrade, switch of the automation, move, rename, round start and close, slot switch. Frequent events (feeding, an ordinary kill) call `SaveSoon`: one save within a second. Callers write their own fields first (`Machines`, `Decor`, `Blueprints`).
+- `SaveSlot`: three slots, one JSON file each in `Application.persistentDataPath`. Fields are only added; an empty value means the old behaviour, a work its role does not have is read as the first choice. `SaveSlot.StoredRound` keeps only what the tribe has changed, the rest repeats from the seed.
+- Written by `RoundManager.SaveProgress`: every 20 s, at the base too, on quit, a lost tribesman, the dead boss, find, purchase, learnt upgrade, switch of the automation, change of a group, move, rename, round start and close, slot switch. Frequent events (feeding, an ordinary kill) call `SaveSoon`: one save within a second. Callers write their own fields first (`Machines`, `Decor`, `Tables`, `Blueprints`, `Groups`).
 - The file is written in the background: `SaveSlot.Flush()` before reading or replacing it.
-- Restore order: **base** (resources, `RestoreMachines`, `Decor.Restore`) → **round** (`RebuildRound`, then `BeginRound` with the stored data) → **tribe** (`RestoreTribe`). Nothing is saved before the tribe is back, so a half-loaded scene cannot overwrite the slot.
+- Restore order: **base** (resources, `RestoreMachines`, `ScholarTables.Restore`, `Decor.Restore`) → **round** (`RebuildRound`, then `BeginRound` with the stored data) → **tribe** (`RestoreTribe`). Nothing is saved before the tribe is back, so a half-loaded scene cannot overwrite the slot.
 - A round whose plan print differs or that fails to build is dropped with a warning; the tribe stays at the base. The print knows the plan and `EnemiesPerRoom` only: another count or order of enemies in `BeginRound` or of nodes in `RoundContents.Fill` silently gives `Killed` and `Left` of stored rounds to others.
 
 ## Interface (`specs/desktop-ui.md`)
@@ -107,6 +114,12 @@ Windows only show and ask. They keep no game state.
 - With the SRP Batcher `flipX` and `color` of a `SpriteRenderer` are not in the vertices: `Character Lit Shader` takes them from `unity_SpriteProps` and `unity_SpriteColor`. Another shader for sprites needs the same.
 - `LampShadows` (prefab from `Resources`, made by `WorldLook`): shadows of things and walls from the lamps URP already draws. One pass over a flat map of the floor, then the opaque picture is darkened. `RotateTowardsCamera` adds a `LampShadowCaster` to every standing sprite; walls come from `RoundLayout` through `LampShadowWalls`, once per round. The glow a character carries gives no shadows.
 - `Lamp`: light and picture flicker, picture hidden when its wall is seen from behind. `Garland`: the New Year tree.
+
+## Sound (`specs/audio.md`)
+
+- `Sound` makes itself with the first sound, there is nothing in the scene. Whoever changes a state calls it at that moment: `Play(id)`, `Play(id, place)` for a sound with a place in the level, `Background(id)` for the loop behind everything.
+- `Assets/ScriptableObjects/Resources/SoundTable.asset` says how every `SoundId` sounds. A row with `Yields` is silent when another sound without a place has started in the same frame: call the main event before what follows from it.
+- `Tools/Audio/sounds.js` makes the files of `Assets/Audio` (not the base door), `SoundImport` keeps them as they were made.
 
 ## Generation and navigation
 

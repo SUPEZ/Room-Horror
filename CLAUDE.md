@@ -39,7 +39,7 @@
 3. У каждого нового файла в `Assets` есть `.meta`. Скрипт переименовываем вместе с ним, поля — с `[FormerlySerializedAs]`.
 4. Чужой код не правим: `TopDownEngine`, `FImpossible Creations`, `Plugins/Zenject`, `TBSFramework`, `Cainos`, `FunkyCode`, `MPUIKit`, `Nytrock`, `Packages/com.jbooth.better-lit-shader`.
 5. Весь текст для игрока — через `Loc.T("Русский текст")`, английский перевод — в `Loc.English.cs`.
-6. У каждого состояния один хозяин: выделение — `ManipulatorMode`, кон — `RoundManager`, ресурсы — `CollectedResourcesManager`, туман — `FogOfWar`, вещи на базе — `DungeonMaster` и `Decor`, учёность и улучшения — `Upgrades`, галочки автоматизации — `Automation`, параметры — `GameSettings`.
+6. У каждого состояния один хозяин: выделение — `ManipulatorMode`, кон — `RoundManager`, ресурсы — `CollectedResourcesManager`, туман — `FogOfWar`, вещи на базе — `DungeonMaster`, `Decor` и `ScholarTables`, учёность и улучшения — `Upgrades`, галочки автоматизации — `Automation`, группы «Поведения» — `TribeBehavior`, параметры — `GameSettings`, звук — `Sound`.
 
 ## Спрайты, камера, свет
 
@@ -55,12 +55,13 @@
 |---|---|---|
 | Компиляция без Unity, секунды | `bash Tools/Agents/compile-check.sh [папка проекта]` | после каждой правки кода |
 | Кон целиком, около двух минут | `Tools → Room Horror → Check the Round Loop (Play Mode)`, метод `RoundPlayCheck.Run` | правка генерации, экономики, улучшений, тумана, сохранений, боя, автоматизации |
-| Приказы и выделение, около 20 секунд | `Tools → Room Horror → Check Squad Orders in Play Mode`, метод `SquadOrderPlayCheck.Run` | правка управления и юнитов |
-| Окна рабочего стола: перетаскивание, размеры, язык, около 20 секунд | `Tools → Room Horror → Check the Desktop Windows (Play Mode)`, метод `WindowPlayCheck.Run` | правка окон, параметров, размеров |
-| Правила: нормалки, перевод, окна, секунды | `Tools → Room Horror → Check Project Rules`, метод `ProjectRulesCheck.Run` | новый спрайт, клип, текст или префаб в мире, правка окон, материалов подземелья, шейдера спрайтов, дерева улучшений |
+| Приказы и выделение, около 25 секунд | `Tools → Room Horror → Check Squad Orders in Play Mode`, метод `SquadOrderPlayCheck.Run` | правка управления и юнитов |
+| Окна рабочего стола: перетаскивание, размеры, язык, около 30 секунд | `Tools → Room Horror → Check the Desktop Windows (Play Mode)`, метод `WindowPlayCheck.Run` | правка окон, параметров, размеров |
+| Поведение, столы учёных, звук, около 50 секунд | `Tools → Room Horror → Check Behaviour, Tables and Sound (Play Mode)`, метод `BehaviorPlayCheck.Run` | правка групп, столов учёного, учёности, лечения, ухода раненых, звука |
+| Правила: нормалки, перевод, окна, звук, секунды | `Tools → Room Horror → Check Project Rules`, метод `ProjectRulesCheck.Run` | новый спрайт, клип, звук, текст или префаб в мире, правка окон, материалов подземелья, шейдера спрайтов, дерева улучшений, таблицы звуков |
 | Документы: ссылки, файлы игры, названные в документах, и документы, названные здесь, секунды | `python C:/UnityProjs/docs-roomhorror/check-docs.py` | правка документов, переименование или удаление файла игры |
 
-Все три игровые проверки пользуются своими слотами сохранения и не трогают слоты игрока.
+Все четыре игровые проверки пользуются своими слотами сохранения и не трогают слоты игрока.
 
 **Редактор пользователя обычно открыт с этим проектом.** Пакетный запуск Unity на той же папке невозможен, а запись в `Assets` посреди работы заставит редактор пересобирать код. Поэтому большие правки делаем и проверяем в копии, а в проект переносим одним разом:
 

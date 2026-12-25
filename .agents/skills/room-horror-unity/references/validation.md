@@ -13,9 +13,10 @@ Run commands from the project root.
 | Check the Round Loop (Play Mode) | `RoundPlayCheck.Run` | generation, economy, upgrades, fog, saves, combat, automation |
 | Check Squad Orders in Play Mode | `SquadOrderPlayCheck.Run` | controls, units |
 | Check the Desktop Windows (Play Mode) | `WindowPlayCheck.Run` | windows, parameters, sizes |
-| Check Project Rules | `ProjectRulesCheck.Run` | new sprites, clips, texts, world prefabs, windows, materials of the dungeon, the sprite shader, the upgrade tree |
+| Check Behaviour, Tables and Sound (Play Mode) | `BehaviorPlayCheck.Run` | behaviour groups, scholar tables, scholarship, healing, wounded fighters, sound |
+| Check Project Rules | `ProjectRulesCheck.Run` | new sprites, clips, sounds, texts, world prefabs, windows, materials of the dungeon, the sprite shader, the upgrade tree, the sound table |
 
-The three Play Mode checks use their own save slots and leave the player's alone. `ProjectRulesCheck` only reads assets.
+The four Play Mode checks use their own save slots and leave the player's alone. `ProjectRulesCheck` only reads assets.
 
 ## Running Unity
 
