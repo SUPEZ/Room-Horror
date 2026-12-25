@@ -37,7 +37,12 @@ public class CombatFeedback : MonoBehaviour
 
     private void OnDisable() => _health.OnHit -= ShowHit;
 
-    private void ShowHit() => _hitTime = Time.time;
+    private void ShowHit()
+    {
+        _hitTime = Time.time;
+        if (_health.CurrentHealth > 0)
+            Sound.Play(gameObject.layer == SquadOrderRunner.HostileLayer ? SoundId.EnemyHurt : SoundId.TribeHurt, transform.position);
+    }
 
     private void LateUpdate()
     {

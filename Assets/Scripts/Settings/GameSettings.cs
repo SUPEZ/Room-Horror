@@ -101,14 +101,18 @@ public static class GameSettings
             Debug.LogWarning($"[GameSettings] The settings are damaged, the first ones are used: {exception.Message}");
         }
 
-        // The first width of this window had room for three resources only. A width the player has chosen stays.
-        int resources = data.Places.FindIndex(stored => stored.Name == "Resources Window" && Mathf.Abs(stored.Place.Size.x - 356f) < 0.5f);
-        if (resources >= 0)
-        {
-            StoredPlace wider = data.Places[resources];
-            wider.Place.Size.x = 471f;
-            data.Places[resources] = wider;
-        }
+        // The first width of one window had room for three resources only, the first height of the other for five switches. A size the player has chosen stays.
+        Resize(data.Places, "Resources Window", 0, 356f, 471f);
+        Resize(data.Places, "Automation Window", 1, 272f, 184f);
         return data;
+    }
+
+    private static void Resize(List<StoredPlace> places, string window, int side, float first, float now)
+    {
+        int index = places.FindIndex(stored => stored.Name == window && Mathf.Abs(stored.Place.Size[side] - first) < 0.5f);
+        if (index < 0) return;
+        StoredPlace found = places[index];
+        found.Place.Size[side] = now;
+        places[index] = found;
     }
 }

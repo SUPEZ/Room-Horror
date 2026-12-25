@@ -80,6 +80,7 @@ public class ScholarTables : MonoBehaviour
                 Destroy(table.gameObject);
             }
             Put(true, corner.Cell);
+            Sound.Play(SoundId.TablesMerged);
             break; // one table completes one square: the others have lost it
         }
 

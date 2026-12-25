@@ -71,6 +71,7 @@ public class Decor : MonoBehaviour
     public void Remove(BaseBuilding building)
     {
         if (!_standing.ContainsKey(building)) return;
+        Sound.Play(SoundId.Recycled);
         RefundOf(building).Give();
         _standing.Remove(building);
         building.gameObject.SetActive(false); // the place is free at once

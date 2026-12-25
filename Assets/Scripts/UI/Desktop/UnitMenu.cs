@@ -75,7 +75,7 @@ public sealed class UnitMenu : MonoBehaviour
     {
         List<CharacterRoleProfile> units = _selection.UnitsLike(unit);
         int accepted = units.Count(other => order(other.GetComponent<SquadOrderRunner>()));
-        _selection.Tell(accepted > 0 ? Loc.F("Приказ принят: {0} из {1}", accepted, units.Count) : refused);
+        _selection.ReportOrder(accepted, units.Count, refused);
     });
 
     private void Control(CharacterRoleProfile unit)
@@ -104,7 +104,9 @@ public sealed class UnitMenu : MonoBehaviour
         Accept = Loc.T("Утилизировать"), Decline = Loc.T("Отмена"), Accepted = () =>
         {
             // The game goes on behind the question.
-            if (!DungeonMaster.Current.TryRecycle(unit)) _selection.Tell(Loc.T("Поздно: погиб или остался последним"));
+            if (DungeonMaster.Current.TryRecycle(unit)) return;
+            _selection.Tell(Loc.T("Поздно: погиб или остался последним"));
+            Sound.Play(SoundId.UiError);
         }
     });
 

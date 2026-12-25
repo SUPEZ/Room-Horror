@@ -108,7 +108,11 @@ public sealed class Upgrades : MonoBehaviour
         _unfinished -= gained;
         int level = Progress.level;
         SaveSlot.Current.Scholarship += gained;
-        if (Progress.level > level) CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(Loc.T("Учёность выросла: есть очко улучшений"));
+        if (Progress.level > level)
+        {
+            Sound.Play(SoundId.UpgradePoint);
+            CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(Loc.T("Учёность выросла: есть очко улучшений"));
+        }
         Changed?.Invoke();
     }
 
@@ -139,6 +143,7 @@ public sealed class Upgrades : MonoBehaviour
         if (Has(node.Type) || Missing(node).Any() || Points < node.Points || !node.Price.TryPay()) return false;
 
         _learnt[(int)node.Type] = node;
+        Sound.Play(SoundId.UpgradeLearnt);
         SaveSlot.Current.Upgrades.Add(node.Type.ToString());
         Automation.SwitchOnLearnt(node.Type);
         foreach (CharacterRoleProfile unit in CharacterTaskManager.Instance.RegisteredCharacters) CharacterSpawner.Instance.ApplyStats(unit);

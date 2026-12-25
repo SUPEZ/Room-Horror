@@ -257,6 +257,7 @@ namespace GameModes
             if (unit != null && !_selectedUnits.Contains(unit))
             {
                 _selectedUnits.Add(unit);
+                Sound.Play(SoundId.UnitSelect);
                 NotifySelectionChanged();
             }
         }
@@ -324,6 +325,13 @@ namespace GameModes
         {
             _feedback = text;
             _feedbackUntil = Time.unscaledTime + 3f;
+        }
+
+        /// <summary>Answer to an order of the player: a line in the squad window and a sound.</summary>
+        public void ReportOrder(int accepted, int asked, string refused = null)
+        {
+            Tell(accepted > 0 || refused == null ? Loc.F("Приказ принят: {0} из {1}", accepted, asked) : refused);
+            Sound.Play(accepted > 0 ? SoundId.OrderAccepted : SoundId.UiError);
         }
 
         /// <summary>The units that get an order from the menu of a unit: the selected ones of its role, or only the unit.</summary>
@@ -421,7 +429,7 @@ namespace GameModes
                 else Debug.LogWarning($"[SquadOrder] {orderName} rejected by '{unit.name}'. See the preceding SquadOrderRunner warning for the reason.", unit);
             }
             LastAcceptedOrderCount = accepted;
-            Tell(Loc.F("Приказ принят: {0} из {1}", accepted, _selectedUnits.Count));
+            ReportOrder(accepted, _selectedUnits.Count);
             Debug.Log($"[SquadOrder] {orderName} result: accepted {accepted}/{_selectedUnits.Count}.", this);
         }
     }

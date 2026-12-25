@@ -505,6 +505,7 @@ public class SquadOrderRunner : MonoBehaviour
             return;
         }
         StopPath();
+        _movement.StopMovementInstantly(); // sliding on, it would take itself for pushed away and walk to and fro beside its place
         IsInPlace = true;
         _progressPosition = transform.position;
         if (Current == Order.Inspect) _nextThink = Time.time + LookTime;

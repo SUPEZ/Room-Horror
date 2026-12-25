@@ -147,6 +147,7 @@ public class DungeonMaster : MonoBehaviour
     {
         CollectedResourcesManager.Instance.AddResource(type, amount);
         _chewTime = 0f;
+        Sound.Play(SoundId.CargoDelivered, transform.position);
         RoundManager.Instance.SaveSoon();
     }
 
@@ -253,6 +254,7 @@ public class DungeonMaster : MonoBehaviour
         if (level == 0 || level >= MaxMachineLevel || !MachinePrice(machine).TryPay()) return false;
 
         SetLevel(machine, level + 1);
+        Sound.Play(SoundId.MachineUpgraded);
         ApplyMachines();
         return true;
     }
@@ -278,6 +280,7 @@ public class DungeonMaster : MonoBehaviour
         if (price > 0 && !CollectedResourcesManager.Instance.TrySpendResource(Currency, price)) return false;
 
         CharacterSpawner.Instance.SpawnCharacter(role);
+        Sound.Play(SoundId.TribesmanMade);
         RoundManager.Instance.SaveProgress();
         return true;
     }
@@ -300,6 +303,8 @@ public class DungeonMaster : MonoBehaviour
     public bool TryRecycle(CharacterRoleProfile unit)
     {
         if (!CanRecycle(unit)) return false;
+
+        Sound.Play(SoundId.Recycled);
 
         CollectedResourcesManager.Instance.AddResource(Currency, RecyclePrice(unit.Role));
         if (unit.Gatherer) unit.Gatherer.GiveCargo();

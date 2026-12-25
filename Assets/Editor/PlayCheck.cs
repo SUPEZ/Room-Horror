@@ -13,6 +13,7 @@ using Object = UnityEngine.Object;
 public static class PlayCheck
 {
     private const float BuildLimit = 60f;
+    private const float LongestStep = 0.08f; // game seconds in one frame
 
     private static string s_name;
     private static int s_slot;
@@ -25,6 +26,8 @@ public static class PlayCheck
         private void LateUpdate()
         {
             if (Speed != 1f) Time.timeScale = Speed;
+            // Units run past their places when a slow frame carries the game far ahead: on a busy computer a check takes longer instead. Unity limits the real time of a frame, before the speed.
+            Time.maximumDeltaTime = LongestStep / Speed;
         }
     }
 

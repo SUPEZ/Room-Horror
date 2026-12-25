@@ -14,7 +14,6 @@ public class BaseDoor : MonoBehaviour
     [SerializeField, Tooltip("Shining lines of the seal over the door, the same size")] private SpriteRenderer _seal;
     [SerializeField, Tooltip("The seal on the floor, visible when the wall is seen from the side")] private SpriteRenderer _floorSeal;
     [SerializeField] private Light _light;
-    [SerializeField] private AudioSource _sound;
     [SerializeField] private Collider _blocker;
     [SerializeField, Min(0f), Tooltip("Of the flash")] private float _flash = 14f;
 
@@ -40,7 +39,7 @@ public class BaseDoor : MonoBehaviour
     private IEnumerator Crumble()
     {
         IsOpening = true;
-        _sound.Play();
+        Sound.Play(SoundId.BaseDoorOpen);
         Texture2D door = CopyPicture(_door), seal = CopyPicture(_seal);
         Color32[] doorPixels = door.GetPixels32(), sealPixels = seal.GetPixels32();
         float[] order = CrumblingOrder(door.width, door.height);
@@ -69,7 +68,6 @@ public class BaseDoor : MonoBehaviour
         Destroy(_seal.sprite);
         Destroy(door);
         Destroy(seal);
-        while (_sound.isPlaying) yield return null;
         Destroy(gameObject);
     }
 

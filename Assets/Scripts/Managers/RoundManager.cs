@@ -118,14 +118,16 @@ public class RoundManager : MMSingleton<RoundManager>
     }
 
     /// <summary>Orders everyone to go home, with the boss dead or without.</summary>
-    public void ReturnToBase()
+    public void ReturnToBase(bool isCalled = true)
     {
         if (State != RoundState.Running && State != RoundState.Returning) return;
+        if (isCalled && State == RoundState.Running) Sound.Play(SoundId.RoundCallHome);
 
         foreach (CharacterRoleProfile unit in Tribe)
         {
             var runner = unit.GetComponent<SquadOrderRunner>();
-            if (runner.Current != SquadOrderRunner.Order.Work) runner.TryReturn(); // the tables stand at the base
+            // The tables stand at the base. One who is still on its way to a table goes home with the others: it would stop for every enemy.
+            if (runner.Current != SquadOrderRunner.Order.Work || !IsAtBase(unit)) runner.TryReturn();
         }
         SetState(RoundState.Returning);
     }
@@ -441,7 +443,7 @@ public class RoundManager : MMSingleton<RoundManager>
         }
 
         SetState(RoundState.Running);
-        if (stored.IsReturning) ReturnToBase();
+        if (stored.IsReturning) ReturnToBase(false);
         SaveProgress();
     }
 
@@ -454,11 +456,14 @@ public class RoundManager : MMSingleton<RoundManager>
         _openRooms += opened;
         _slot.RoomsExplored += opened;
         Upgrades.Current.StudyRooms(opened);
+        Sound.Play(SoundId.RoomOpened); // after the scholarship: yields to a new point
     }
 
     private void CountLoss()
     {
         if (_slot == null) return;
+        // The last death is voiced by the lost round.
+        if (Tribe.Any(unit => unit.Character.CharacterHealth.CurrentHealth > 0)) Sound.Play(SoundId.TribeDeath);
         _slot.UnitsLost++;
         SaveProgress();
     }
@@ -469,12 +474,21 @@ public class RoundManager : MMSingleton<RoundManager>
         _slot.EnemiesKilled++;
         CollectedResourcesManager.Instance.AddResource(ResourceType.Souls, 1);
         // In one save with the death: a dead boss gives nothing after loading.
-        if (enemy == Boss) RewardForBoss();
-        else SaveSoon();
+        if (enemy == Boss)
+        {
+            Sound.Play(SoundId.RoundBossDead); // before the reward: its point and message must yield
+            RewardForBoss();
+        }
+        else
+        {
+            Sound.Play(SoundId.EnemyDeath, enemy.transform.position);
+            SaveSoon();
+        }
     }
 
     private void CloseRound()
     {
+        if (State == RoundState.Returning) Sound.Play(SoundId.RoundClosed);
         _generator.RemoveRound();
         // The wounded recover at home. Cargo is kept only in a round, so it goes to the stock with its end.
         foreach (CharacterRoleProfile unit in Tribe)
@@ -549,6 +563,23 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         State = state;
         Debug.Log($"[RoundManager] {state}, distance {Distance}, tribe {Tribe.Count}.", this);
+        switch (state)
+        {
+            case RoundState.AtBase:
+                Sound.Background(SoundId.AmbientBase);
+                break;
+            case RoundState.Building:
+                if (_slot != null) Sound.Background(SoundId.RoundBuilding);
+                break;
+            case RoundState.Running:
+            case RoundState.Returning:
+                Sound.Background(SoundId.AmbientDungeon);
+                break;
+            case RoundState.Lost:
+                Sound.Play(SoundId.RoundLost); // before Changed: its error message must yield
+                Sound.Background(null);
+                break;
+        }
         Changed?.Invoke();
     }
 }

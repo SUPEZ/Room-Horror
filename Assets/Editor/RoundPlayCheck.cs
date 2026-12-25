@@ -43,7 +43,7 @@ public static class RoundPlayCheck
 
         yield return AtBase();
         Require(Tribe.Count == 1 && Tribe[0].Role == CharacterRoleType.Worker, $"A new slot must give one worker, got {Tribe.Count}");
-        Require(DungeonMaster.Current.NextUnknown == MachineType.Press, "A new slot must not know any machine");
+        Require(DungeonMaster.Current.NextUnknown == MachineType.ScholarTable, "A new slot must not know any machine");
         Require(ClosedDoors == 4, $"All 4 doors of the base must be closed, {ClosedDoors} are");
         yield return Wait(1f);
 
@@ -214,11 +214,11 @@ public static class RoundPlayCheck
         Require(worker.TryGoToFind(), "Nobody goes to the find");
         find = Object.FindObjectsByType<RoundFind>(FindObjectsSortMode.None).First(f => f.Type == RoundFind.Kind.Blueprint);
         Require(worker.TryMove(find.transform.position), "The blueprint cannot be reached");
-        yield return Until(() => DungeonMaster.IsKnown(MachineType.Press), 90f, () => "the blueprint was not taken: " + Describe(Tribe));
+        yield return Until(() => DungeonMaster.IsKnown(MachineType.ScholarTable), 90f, () => "the blueprint was not taken: " + Describe(Tribe));
         var messages = Object.FindFirstObjectByType<MessageBox>(FindObjectsInactive.Include);
-        Require(messages.IsOpen && messages.Current.Text.Contains(Loc.T("Пресс")), "There is no message about the blueprint");
+        Require(messages.IsOpen && messages.Current.Text.Contains(Loc.T("Стол учёного")), "There is no message about the blueprint");
         while (messages.IsOpen) messages.Answer(false);
-        Require(DungeonMaster.Current.NextUnknown == MachineType.Grinder, "One blueprint teaches one machine");
+        Require(DungeonMaster.Current.NextUnknown == MachineType.Press, "One blueprint teaches one machine");
         Debug.Log($"[RoundPlayCheck] doors, fog and the blueprint work, {fog.OpenCells} cells are open");
     }
 
@@ -263,6 +263,8 @@ public static class RoundPlayCheck
         var master = DungeonMaster.Current;
         foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 1000);
         Require(!master.TryBuildMachine(MachineType.Grinder, FreeCell(2)), "An unknown machine must not be built");
+        master.Learn(MachineType.Press);
+        Require(master.NextUnknown == MachineType.Grinder, "The grinder is found after the press");
         master.Learn(MachineType.Grinder);
         Price price = master.MachinePrice(MachineType.Grinder);
         int before = Cardboard;
@@ -355,6 +357,7 @@ public static class RoundPlayCheck
         foreach (var unit in Object.FindObjectsByType<SquadOrderRunner>(FindObjectsSortMode.None)) unit.enabled = true;
 
         OpenFog();
+        TribeBehavior.SetFlees(GroupOf(CharacterRoleType.Warrior), false); // the wounded would leave, how long the fight takes must not depend on that
         // Enemies attack by themselves, tribesmen answer by themselves.
         var warriors = Tribe.Where(unit => unit.Role != CharacterRoleType.Worker).Select(unit => unit.GetComponent<SquadOrderRunner>()).ToList();
         var guard = Enemies().FirstOrDefault(enemy => enemy != rounds.Boss);
@@ -407,6 +410,7 @@ public static class RoundPlayCheck
         Require(late.Gatherer.Cargo == 0 && InStock(Stored(), ResourceType.Circuits) == circuits, $"The cargo of the last worker is not in the slot: {InStock(Stored(), ResourceType.Circuits)} circuits instead of {circuits}");
         Require(Generator.RoundRoot == null && Enemies().Count == 0, "The closed round is still there");
         Require(Tribe.All(unit => unit.Character.CharacterHealth.CurrentHealth >= unit.Character.CharacterHealth.MaximumHealth), "The wounded have not recovered at home: " + Describe(Tribe));
+        TribeBehavior.SetFlees(GroupOf(CharacterRoleType.Warrior), true);
         Debug.Log($"[RoundPlayCheck] the boss is dead, {Tribe.Count} tribesmen are home");
     }
 
@@ -548,9 +552,9 @@ public static class RoundPlayCheck
         SaveSlot.Open(CheckSlot, false);
         yield return ReloadScene();
         Require(Tribe.Select(unit => unit.Role).SequenceEqual(new[] { CharacterRoleType.Worker, CharacterRoleType.Warrior }) && Cardboard == 70, "The tribe or the resources of an old slot were not read");
-        Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.MachineLevel(MachineType.Grinder) == 2 && DungeonMaster.Current.NextUnknown == MachineType.Laminator, "The machines of an old slot were not read");
+        Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.MachineLevel(MachineType.Grinder) == 2 && DungeonMaster.Current.NextUnknown == MachineType.ScholarTable, "The machines of an old slot were not read");
         Require(SaveSlot.Current.RoundsWon == 2 && SaveSlot.Current.LongestWin == 40 && SaveSlot.Current.RoundsStarted == 0 && SaveSlot.Current.Round.Distance == 0, "The counters of an old slot were not read");
-        Require(SaveSlot.Current.Automation.Count == 0 && SwitchedOn == "" && !SaveSlot.Current.WorkersRetreat, $"Something works by itself in an old slot: {SwitchedOn}");
+        Require(SaveSlot.Current.Automation.Count == 0 && SwitchedOn == "" && Groups == DefaultGroups, $"Something works by itself in an old slot: '{SwitchedOn}', {Groups}");
     }
 
     // ===== Upgrades of the dungeon =====
@@ -626,11 +630,24 @@ public static class RoundPlayCheck
         return SaveSlot.Current.Scholarship - before;
     }
 
+    /// <summary>48 levels, a point each: as much as the whole tree costs.</summary>
+    private const int WholeTree = 38409;
+
+    /// <summary>What the tribe finds gives scholarship only for those who walk along the walls of a running round.</summary>
+    private static IEnumerator LetExplore(int scientists)
+    {
+        TribeBehavior.SetWork(GroupOf(CharacterRoleType.Scientist), TribeWork.Explore);
+        yield return Until(() => Upgrades.Explorers == scientists, Thinks, () => $"{Upgrades.Explorers} scientists explore instead of {scientists}: " + Describe(Tribe));
+    }
+
+    /// <summary>Back to the tables. There are none, so the scientists stand still and open nothing by chance.</summary>
+    private static void StopExploring() => TribeBehavior.SetWork(GroupOf(CharacterRoleType.Scientist), TribeWork.AtTable);
+
     private static void RequireStudies(int scientists, int useful)
     {
         Require(Tribe.Count(unit => unit.Role == CharacterRoleType.Scientist) == scientists, $"There must be {scientists} scientists: " + Describe(Tribe));
         int room = Studied(() => Upgrades.Current.StudyRooms(1)), find = Studied(Upgrades.Current.StudyFind), boss = Studied(() => Upgrades.Current.StudyBoss(60));
-        Require(room == 5 * useful && find == 10 * useful && boss == 30 * useful, $"{scientists} scientists give {room} for a room, {find} for a find, {boss} for a boss 60 cells away");
+        Require(room == 5 * useful && find == 10 * useful && boss == 30 * useful, $"{scientists} scientists, {useful} of them explore: {room} for a room, {find} for a find, {boss} for a boss 60 cells away");
     }
 
     private static void KillBoss(int cardboard, int scholarship)
@@ -659,10 +676,12 @@ public static class RoundPlayCheck
         CheckPerksOfPlan();
         RequireStudies(0, 0);
         for (int i = 0; i < 2; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
-        RequireStudies(2, 2);
 
         yield return BuildRound(RoundLayout.MinLength, CorridorSide.East);
         Require(Generator.Perks == RoundPerks.Blueprint, $"Nothing is learnt, but the round has {Generator.Perks}");
+        RequireStudies(2, 0);
+        yield return LetExplore(2);
+        RequireStudies(2, 2);
         FogOfWar fog = FogOfWar.Current;
         List<Vector2Int> path = Generator.Layout.Path;
         int scholarship = SaveSlot.Current.Scholarship;
@@ -672,13 +691,14 @@ public static class RoundPlayCheck
         RoundFind blueprint = FindOf(RoundFind.Kind.Blueprint);
         Require(Studied(() => blueprint.Click()) == 20 && Studied(() => blueprint.TryTake()) == 0, "A find gives scholarship once");
         CloseMessages(Loc.T("Ламинатор"));
+        StopExploring();
 
         // Learnt in the middle of a round: the scout sees more at once, the dungeon waits for the next round.
         CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scout, Generator.CellToWorld(path[0]));
         yield return Wait(0.2f);
         Require(fog.IsOpen(path[5]) && !fog.IsOpen(path[7]), "A scout must see 5 cells");
         foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 5000);
-        SaveSlot.Current.Scholarship = 8140; // enough for the whole tree
+        SaveSlot.Current.Scholarship = WholeTree;
         foreach (var type in new[] { UpgradeType.DenseCardboard, UpgradeType.ScoutSight, UpgradeType.RichVeins, UpgradeType.IronVein, UpgradeType.ExtraStorage, UpgradeType.OldMap, UpgradeType.QuietHalls, UpgradeType.Captives, UpgradeType.RichBoss }) Learn(type);
         yield return Wait(0.2f);
         Require(fog.IsOpen(path[7]) && FogOfWar.SightOf(CharacterRoleType.Scout) == 7 && FogOfWar.SightOf(CharacterRoleType.Worker) == 3, "The scout must see 7 cells without a step");
@@ -698,12 +718,14 @@ public static class RoundPlayCheck
         yield return Wait(0.5f);
         Require(Generator.Perks == RoundPerks.Blueprint && PrintOf(Generator.Layout) == print && Nodes() == nodes && RoundManager.Instance.Boss.MaximumHealth == bossHealth, $"The round has changed after learning and loading: {Generator.Perks}, '{nodes}', now '{Nodes()}'");
         Require(SaveSlot.Current.Scholarship == scholarship && Counters(SaveSlot.Current) == counters, $"Loading has given {SaveSlot.Current.Scholarship - scholarship} scholarship, '{counters}' became '{Counters(SaveSlot.Current)}'");
+        yield return LetExplore(2);
         KillBoss(80, 20);
+        StopExploring();
         RoundManager.Instance.ReturnToBase();
         yield return Until(() => RoundManager.Instance.State == RoundManager.RoundState.AtBase, 40f, () => "the tribe has not come home: " + Describe(Tribe));
 
         for (int i = 0; i < 5; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
-        RequireStudies(7, 5);
+        RequireStudies(7, 0);
         var window = Object.FindFirstObjectByType<RoundWindow>();
         window.GetComponentInChildren<Slider>().value = RoundLayout.MinLength;
         string reward = Loc.F("За босса: {0}", new Price(160));
@@ -740,9 +762,11 @@ public static class RoundPlayCheck
         RoundFind captive = FindOf(RoundFind.Kind.Captive);
         Require(Studied(() => captive.TryTake()) == 0 && !captive.IsTaken, "Guards of the captive are alive");
         captive.IsGuarded = null;
-        Require(Studied(() => captive.TryTake()) == 50, "Five useful scientists of seven must study the captive");
+        yield return LetExplore(7);
+        Require(Studied(() => captive.TryTake()) == 70, "All seven scientists must study the captive");
         CloseMessages(Loc.T("Из клетки вышел {0}: теперь он в вашем племени.").Split('{')[0]);
-        KillBoss(160, 50);
+        KillBoss(160, 70);
+        StopExploring();
         RoundManager.Instance.SaveProgress();
         Debug.Log($"[RoundPlayCheck] upgrades of the dungeon work, the old map has shown {mapped} rooms");
     }
@@ -775,11 +799,13 @@ public static class RoundPlayCheck
         Require(!Upgrades.Current.TryLearn(NodeOf(type)) && Purse() == before, $"{type} must be refused, {reason}: '{before}' became '{Purse()}'");
     }
 
-    private static int ScholarshipForFind()
+    /// <summary>Five scientists explore, the tribe takes a find.</summary>
+    private static IEnumerator RequireFind(int expected, string why)
     {
-        int before = SaveSlot.Current.Scholarship;
-        Upgrades.Current.StudyFind();
-        return SaveSlot.Current.Scholarship - before;
+        yield return LetExplore(5);
+        int gained = Studied(Upgrades.Current.StudyFind);
+        Require(gained == expected, $"{why}: {gained} instead of {expected}");
+        StopExploring();
     }
 
     /// <summary>Goes on with the base of the old slot: a worker, a warrior, the press of level 1 and the grinder of level 2.</summary>
@@ -789,7 +815,7 @@ public static class RoundPlayCheck
         CharacterRoleProfile worker = Tribe[0], warrior = Tribe[1];
         RequireStats(worker, "Worker 100 health, 6/16 m/s, 11 damage, 30 cargo, x1");
         RequireStats(warrior, "Warrior 100 health, 6/16 m/s, 28 damage");
-        Require(ScholarshipForFind() == 0 && Upgrades.Current.Points == 0, "Nobody studies without scientists");
+        Require(Studied(Upgrades.Current.StudyFind) == 0 && Upgrades.Current.Points == 0, "Nobody studies without scientists");
         foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 5000);
         Require(master.MaxMachineLevel == 3 && master.MachinePrice(MachineType.Press).Cardboard == 160, "Machines have changed without upgrades");
         Require(!DungeonMaster.IsKnown(MachineType.Conveyor) && !master.TryBuildMachine(MachineType.Conveyor, FreeCell(2)) && !DungeonMaster.IsKnown(MachineType.Microscope), "Machines of the tree must wait for it");
@@ -821,14 +847,17 @@ public static class RoundPlayCheck
         dying.Character.CharacterHealth.Kill();
         worker.Character.CharacterHealth.SetHealth(50f);
         Learn(UpgradeType.DenseCardboard);
+        // At once: the base heals the wounded.
+        Require(worker.Character.CharacterHealth.CurrentHealth == 70f && dying.Character.CharacterHealth.CurrentHealth == 0f, "A wounded one gets the same health, a dying one gets nothing");
         yield return InFile(slot => slot.Upgrades.Contains(nameof(UpgradeType.DenseCardboard)), "The upgrade is not in the slot");
         RequireStats(worker, "Worker 120 health, 6/16 m/s, 11 damage, 30 cargo, x1");
-        Require(worker.Character.CharacterHealth.CurrentHealth == 70f && dying.Character.CharacterHealth.CurrentHealth == 0f, "A wounded one gets the same health, a dying one gets nothing");
         RequireRefused(UpgradeType.DenseCardboard, "it is already learnt");
         yield return Until(() => Tribe.Count == 2, 20f, "the dead worker stays in the tribe");
 
-        SaveSlot.Current.Scholarship = 8140; // 37 levels, enough for the whole tree
-        Require(Upgrades.Current.Points == 36, $"{Upgrades.Current.Points} points instead of 36");
+        Require(Upgrades.Current.ProgressOf(40) == (1, 0, 44) && Upgrades.Current.ProgressOf(WholeTree - 1).level == 47 && Upgrades.Current.Tree.Nodes.Sum(node => node.Points) == 48,
+            $"Every level must cost 10 % more, the tree 48 points: {Upgrades.Current.ProgressOf(40)}, {Upgrades.Current.ProgressOf(WholeTree - 1)}, {Upgrades.Current.Tree.Nodes.Sum(node => node.Points)}");
+        SaveSlot.Current.Scholarship = WholeTree;
+        Require(Upgrades.Current.Points == 47, $"{Upgrades.Current.Points} points instead of 47");
         foreach (var type in new[] { UpgradeType.StrongHands, UpgradeType.QuickHands, UpgradeType.WarriorTraining, UpgradeType.ScoutSight, UpgradeType.LightSoles }) Learn(type);
         RequireStats(worker, "Worker 120 health, 6.6/17.6 m/s, 11 damage, 40 cargo, x1.3");
         RequireStats(warrior, "Warrior 120 health, 6.6/17.6 m/s, 34 damage");
@@ -839,10 +868,12 @@ public static class RoundPlayCheck
         RoundManager.Instance.SaveProgress();
         string stats = string.Join("; ", Tribe.Select(Stats)), purse = Purse(), things = Things();
         SaveSlot.Open(CheckSlot, false);
-        yield return ReloadScene();
+        yield return ReloadScene(RoundManager.RoundState.Running);
+        yield return Wait(1f);
         Require(string.Join("; ", Tribe.Select(Stats)) == stats, $"The tribe was '{stats}', after loading '{string.Join("; ", Tribe.Select(Stats))}'");
         Require(Purse() == purse && Things() == things && DungeonMaster.Current.MaxMachineLevel == 4, $"The slot had {purse}, {things}, after loading {Purse()}, {Things()}");
-        Require(!DungeonMaster.Current.TryUpgradeMachine(MachineType.Press) && ScholarshipForFind() == 85, "The bonuses of machines are lost after loading");
+        Require(!DungeonMaster.Current.TryUpgradeMachine(MachineType.Press), "The press has lost a level after loading");
+        yield return RequireFind(85, "The bonuses of scholarship after loading");
         Debug.Log($"[RoundPlayCheck] upgrades work: {stats}");
     }
 
@@ -868,14 +899,16 @@ public static class RoundPlayCheck
         var enemy = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Enemies/HostileCrate.prefab"), medic.transform.position + Vector3.right * 3f, Quaternion.identity).GetComponent<Health>();
         enemy.GetComponent<SquadOrderRunner>().enabled = false;
         yield return null;
-        IEnumerator Healed(float expected, string who)
+        IEnumerator Healed(float byMedics, string who)
         {
             near.SetHealth(50f);
             far.SetHealth(50f);
             enemy.SetHealth(10f);
             yield return Wait(4f);
-            Require(Mathf.Abs(near.CurrentHealth - 50f - expected) <= expected / 4f, $"{who} has healed {near.CurrentHealth - 50f} in 4 s instead of {expected}");
-            Require(far.CurrentHealth == 50f && enemy.CurrentHealth == 10f, $"Healed 6 m away to {far.CurrentHealth}, the enemy to {enemy.CurrentHealth}");
+            // The base heals everybody by one a second, the one out of reach shows how much that was.
+            float byBase = far.CurrentHealth - 50f, healed = near.CurrentHealth - 50f - byBase;
+            Require(Mathf.Abs(healed - byMedics) <= byMedics / 4f, $"{who} has healed {healed} in 4 s instead of {byMedics}");
+            Require(Mathf.Abs(byBase - 4f) <= 1f && enemy.CurrentHealth == 10f, $"The base has healed {byBase} 6 m away in 4 s instead of 4, the enemy has {enemy.CurrentHealth} of 10");
         }
         yield return Healed(8f, "One medic");
         dead.Kill();
@@ -901,7 +934,8 @@ public static class RoundPlayCheck
         near.ResetHealthToMaxHealth();
         Vector3 start = medic.transform.position;
         Require(medic.GetComponent<TribeMedic>().TryGoToWounded() && medic.GetComponent<SquadOrderRunner>().Current == SquadOrderRunner.Order.Move, "The medic does not go to the wounded");
-        yield return Until(() => far.CurrentHealth > 50f, 10f, () => $"the medic from {start} does not come: " + Describe(Tribe));
+        float sent = Time.time; // the base alone cannot give so much
+        yield return Until(() => far.CurrentHealth > 51f + Time.time - sent, 10f, () => $"the medic from {start} does not come: " + Describe(Tribe));
         foreach (var unit in Tribe) unit.Character.CharacterHealth.ResetHealthToMaxHealth();
         Require(!medic.GetComponent<TribeMedic>().TryGoToWounded(), "Nobody is wounded, there is nowhere to go");
         yield return Until(() => Tribe.Count == 3, 20f, "the dead guard stays in the tribe");
@@ -911,16 +945,18 @@ public static class RoundPlayCheck
     private static IEnumerator CheckMachineUpgrades(CharacterRoleProfile worker, CharacterRoleProfile warrior, Func<int, int, string, IEnumerator> listed)
     {
         var master = DungeonMaster.Current;
+        ChooseShortRound(Vector2Int.right, RoundPerks.Blueprint, layout => layout != null);
+        yield return BuildRound(RoundLayout.MinLength, CorridorSide.East); // scientists explore only in a round
         Learn(UpgradeType.Thrift);
         Price price = master.MachinePrice(MachineType.Press);
         Require(price.Cardboard == 144 && price.Iron == 36, $"The press costs {price} instead of 10 % less");
         for (int i = 0; i < 5; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
         Require(master.MachinePrice(MachineType.Press).Cardboard == 64, "The discount of scientists must stop at a half, thrift is added to it");
-        Require(ScholarshipForFind() == 50, "Five scientists give 50 for a find");
-        SaveSlot.Current.Scholarship = 8140;
+        yield return RequireFind(50, "Five scientists without upgrades");
+        SaveSlot.Current.Scholarship = WholeTree;
         Learn(UpgradeType.Degree);
-        Require(ScholarshipForFind() == 75, "The degree must give a half more");
-        SaveSlot.Current.Scholarship = 8140;
+        yield return RequireFind(75, "The degree must give a half more");
+        SaveSlot.Current.Scholarship = WholeTree;
 
         Learn(UpgradeType.BetterPress);
         Learn(UpgradeType.BetterGrinder);
@@ -932,22 +968,23 @@ public static class RoundPlayCheck
         Learn(UpgradeType.BetterLaminator);
         Learn(UpgradeType.Microscope);
         yield return listed(1, 4, Loc.T("изучен, место 2×2"));
-        Require(master.NextUnknown == MachineType.Laminator, "The blueprint room must not offer machines of the tree");
+        Require(master.NextUnknown == MachineType.ScholarTable, "The blueprint room must not offer machines of the tree");
+        master.Learn(MachineType.ScholarTable);
         master.Learn(MachineType.Laminator);
         Require(master.NextUnknown == null, "All blueprints are found");
         foreach (var machine in new[] { MachineType.Laminator, MachineType.Conveyor, MachineType.Microscope }) Require(master.TryBuildMachine(machine, FreeCell(2)), $"{machine} was not built");
         RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 13 damage, 45 cargo, x1.45");
-        Require(ScholarshipForFind() == 85, "The microscope must give 20 % more");
-        SaveSlot.Current.Scholarship = 8140;
+        yield return RequireFind(85, "The microscope must give 20 % more");
+        SaveSlot.Current.Scholarship = WholeTree;
 
         while (DungeonMaster.MachineLevel(MachineType.Press) < 3) Require(master.TryUpgradeMachine(MachineType.Press), "The press was not upgraded");
         Require(!master.TryUpgradeMachine(MachineType.Press), "The fourth level must be learnt before");
         Learn(UpgradeType.FourthLevel);
         price = master.MachinePrice(MachineType.Press);
         Require(price.Cardboard == 128 && price.Iron == 48 && price.Circuits == 24, $"The fourth level costs {price} with 60 % off");
-        yield return listed(1, 5, Loc.F("уровень {0} из {1}", 3, 4));
+        yield return listed(1, 6, Loc.F("уровень {0} из {1}", 3, 4));
         Require(master.TryUpgradeMachine(MachineType.Press) && !master.TryUpgradeMachine(MachineType.Press), "The press must grow to level 4 and no more");
-        yield return listed(1, 5, Loc.F("+{0} к грузу рабочих", 60));
+        yield return listed(1, 6, Loc.F("+{0} к грузу рабочих", 60));
         RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 13 damage, 90 cargo, x1.45");
 
         // The work itself is faster, not only the number: two cycles beside a real resource.
@@ -998,7 +1035,7 @@ public static class RoundPlayCheck
     private static IEnumerator CheckUnknownRecords()
     {
         SaveSlot.Flush();
-        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Machines\":[1,0,0,0,0,2],\"Blueprints\":[1,9],\"Upgrades\":[\"DenseCardboard\",\"Чужой\",\"AutomationPanel\",\"AutoGather\",\"AutoFight\",\"AutoBoss\"],\"Names\":[\"Первый\",\"Чужой\",\"Третий\"],\"Squad\":["
+        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Machines\":[1,0,0,0,0,0,2],\"Blueprints\":[1,9],\"Upgrades\":[\"DenseCardboard\",\"Чужой\",\"AutomationPanel\",\"AutoGather\",\"AutoFight\",\"AutoBoss\"],\"Names\":[\"Первый\",\"Чужой\",\"Третий\"],\"Squad\":["
             + (int)CharacterRoleType.Worker + ",99," + (int)CharacterRoleType.Warrior + "]}");
         var warnings = new List<string>();
         Application.LogCallback listen = (text, _, type) => { if (type == LogType.Warning && text.Contains("Unknown records")) warnings.Add(text); };
@@ -1010,7 +1047,7 @@ public static class RoundPlayCheck
         Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.IsKnown(MachineType.Grinder), "Known records beside unknown ones were not read");
         Require(Upgrades.Has(UpgradeType.DenseCardboard) && Upgrades.Current.Points == 0 && SaveSlot.Current.Upgrades.Contains("Чужой"), "An unknown upgrade has spoiled the learnt ones or was lost");
         Require(warnings.Count == 1, $"{warnings.Count} warnings about unknown records instead of one");
-        Require(Automation.Switches.All(Upgrades.Has) && SwitchedOn == "" && !TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees, $"A slot without the list of switches must have all of them off: {SwitchedOn}");
+        Require(Automation.Switches.All(Upgrades.Has) && SwitchedOn == "" && Groups == DefaultGroups, $"A slot without the list of switches must have all of them off: '{SwitchedOn}', {Groups}");
     }
 
     /// <summary>Without a worker and without cardboard for one a new worker is free.</summary>
@@ -1044,6 +1081,19 @@ public static class RoundPlayCheck
 
     private static string SwitchedOn => string.Join(" ", Automation.Switches.Where(Automation.IsOn));
 
+    private static TribeGroup GroupOf(CharacterRoleType role) => TribeBehavior.GroupsOf(role)[0];
+
+    /// <summary>What the first groups of the roles do.</summary>
+    private static string Groups => string.Join(", ", new[] { CharacterRoleType.Worker, CharacterRoleType.Warrior, CharacterRoleType.Guard, CharacterRoleType.Scientist }
+        .Select(GroupOf).Select(group => $"{group.Role} {group.Work}{(group.Flees ? " flees" : "")}"));
+
+    private const string DefaultGroups = "Worker AnyResource, Warrior ExceptBoss flees, Guard ExceptBoss flees, Scientist AtTable";
+
+    private static void AllowBoss(bool isAllowed)
+    {
+        foreach (var role in new[] { CharacterRoleType.Warrior, CharacterRoleType.Guard }) TribeBehavior.SetWork(GroupOf(role), isAllowed ? TribeWork.WithBoss : TribeWork.ExceptBoss);
+    }
+
     private static SquadOrderRunner RunnerOf(Component unit) => unit.GetComponent<SquadOrderRunner>();
 
     private static SquadOrderRunner[] Units(params CharacterRoleType[] roles) => Tribe.Where(unit => roles.Contains(unit.Role)).Select(RunnerOf).ToArray();
@@ -1076,14 +1126,13 @@ public static class RoundPlayCheck
 
     private static IEnumerator ReloadSwitches(RoundManager.RoundState state)
     {
-        string on = SwitchedOn;
+        string on = SwitchedOn, groups = Groups;
         int souls = Souls;
-        bool retreat = TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees;
         RoundManager.Instance.SaveProgress();
         yield return SwitchesInFile();
         SaveSlot.Open(CheckSlot, false);
         yield return ReloadScene(state);
-        Require(SwitchedOn == on && Souls == souls && TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees == retreat, $"There were '{on}' and {souls} souls, after loading '{SwitchedOn}' and {Souls}");
+        Require(SwitchedOn == on && Souls == souls && Groups == groups, $"There were '{on}', {groups} and {souls} souls, after loading '{SwitchedOn}', {Groups} and {Souls}");
         Require(SlotSummary.Text(SaveSlot.Current, null).Contains($"{Loc.T("Души")} {souls}"), "The summary of the slot does not tell about the souls: " + SlotSummary.Text(SaveSlot.Current, null));
     }
 
@@ -1124,7 +1173,7 @@ public static class RoundPlayCheck
     private static IEnumerator CheckAutomation()
     {
         SaveSlot.Flush();
-        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Scholarship\":8140,\"Blueprints\":[0,1,2],\"Resources\":[" + string.Join(",", Price.Types.Select(type => $"{{\"Type\":{(int)type},\"Amount\":5000}}")) + "],\"Squad\":["
+        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Scholarship\":" + WholeTree + ",\"Blueprints\":[0,1,2,5],\"Resources\":[" + string.Join(",", Price.Types.Select(type => $"{{\"Type\":{(int)type},\"Amount\":5000}}")) + "],\"Squad\":["
             + string.Join(",", new[] { CharacterRoleType.Scout, CharacterRoleType.Worker, CharacterRoleType.Worker, CharacterRoleType.Warrior, CharacterRoleType.Guard }.Select(role => (int)role)) + "]}");
         SaveSlot.Open(CheckSlot, false);
         yield return ReloadScene();
@@ -1143,7 +1192,8 @@ public static class RoundPlayCheck
         // Without the nodes the switches do nothing.
         SquadOrderRunner[] everyone = Tribe.Select(RunnerOf).ToArray();
         foreach (UpgradeType type in Automation.Switches) Automation.Set(type, true);
-        Require(SwitchedOn == "" && SaveSlot.Current.Automation.Count == 0, $"Switches work without their nodes: {SwitchedOn}");
+        AllowBoss(true);
+        Require(SwitchedOn == "" && SaveSlot.Current.Automation.Count == 0 && Groups == DefaultGroups, $"Switches work without their nodes: '{SwitchedOn}', {Groups}");
         yield return StayIdle("Nothing is learnt", everyone);
 
         // Everything is in the fog: only a scout may go there, and its switch is off.
@@ -1410,7 +1460,7 @@ public static class RoundPlayCheck
         }
         IEnumerator GoToWork() => Until(() => workers.All(worker => worker.IsAutomatic && worker.Current == SquadOrderRunner.Order.Gather), Thinks, () => "the workers do not go to work: " + Describe(Tribe));
 
-        Require(!TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees, "The workers must stay until the player lets them leave");
+        Require(!GroupOf(CharacterRoleType.Worker).Flees, "The workers must stay until the player lets them leave");
         for (int i = 0; i < fighters.Length; i++) Put(fighters[i], Generator.CellToWorld(new Vector2Int(-2, i)));
         for (int i = 0; i < workers.Length; i++) Put(workers[i], Home + Vector3.forward * i);
         Automation.Set(UpgradeType.AutoGather, true);
@@ -1436,14 +1486,14 @@ public static class RoundPlayCheck
         Heal();
         SquadOrderRunner[] fighting = workers.Where(worker => worker.Current == SquadOrderRunner.Order.Attack && worker.IsAutomatic).ToArray();
         Require(fighting.Length > 0, "No worker fights any more: " + Describe(Tribe));
-        TribeBehavior.SetFlees(TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0], true);
-        Require(TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees && fighting.All(worker => worker.Current == SquadOrderRunner.Order.Return), "The workers do not leave the fight: " + Describe(Tribe));
+        TribeBehavior.SetFlees(GroupOf(CharacterRoleType.Worker), true);
+        Require(GroupOf(CharacterRoleType.Worker).Flees && fighting.All(worker => worker.Current == SquadOrderRunner.Order.Return), "The workers do not leave the fight: " + Describe(Tribe));
         yield return InFile(slot => slot.Groups.Any(group => group.Role == CharacterRoleType.Worker && group.Flees), "The leaving workers are not in the slot file");
         nearer.gameObject.SetActive(false);
         yield return ComeHome("Workers who have left", workers);
         yield return StayIdle("The way to the resources goes past an enemy", workers);
 
-        // They leave before the fight. The order of the player to gather still means to fight.
+        // They leave before the fight, the one the player has sent to gather too: its order is over.
         attacker.gameObject.SetActive(false);
         yield return GoToWork();
         for (int i = 0; i < workers.Length; i++) Put(workers[i], OnPath(2) + Vector3.forward * (i - 0.5f));
@@ -1452,10 +1502,9 @@ public static class RoundPlayCheck
         Post(attacker, OnPath(4), false);
         yield return Until(() =>
         {
-            Require(workers[0].Target == null, "A worker that has to leave fights: " + Describe(Tribe));
-            return workers[0].Current == SquadOrderRunner.Order.Return && workers[1].Target == attacker;
-        }, 3f, () => "one worker must leave, the one with the order of the player must fight: " + Describe(Tribe));
-        Require(workers[1].TryReturn(), "A worker has refused to go home");
+            Require(workers.All(worker => worker.Target == null), "A worker that has to leave fights: " + Describe(Tribe));
+            return workers.All(worker => worker.Current == SquadOrderRunner.Order.Return && worker.IsAutomatic);
+        }, 3f, () => "both workers must leave: " + Describe(Tribe));
         yield return ComeHome("Workers who have left", workers);
 
         // 9 m from the enemy: it is not in sight from the resource itself, it is from the place of a worker beside it.
@@ -1472,7 +1521,7 @@ public static class RoundPlayCheck
         Debug.Log("[RoundPlayCheck] fighters help the workers, or the workers leave");
     }
 
-    /// <summary>Without its switch nobody fights the boss or beside it. Those on the way home turn to a new enemy.</summary>
+    /// <summary>Until their groups may, nobody fights the boss or beside it. Those on the way home turn to a new enemy.</summary>
     private static IEnumerator CheckForbiddenBoss()
     {
         SquadOrderRunner[] fighters = Units(CharacterRoleType.Warrior, CharacterRoleType.Guard);
@@ -1485,7 +1534,7 @@ public static class RoundPlayCheck
         Post(enemies[0], lair + Vector3.right * 2.5f, false);
         Automation.Set(UpgradeType.AutoFight, true);
         Learn(UpgradeType.AutoBoss);
-        Require(!Automation.IsOn(UpgradeType.AutoBoss), "The fight with the boss must wait for the player");
+        Require(TribeBehavior.IsKnown(TribeWork.WithBoss) && GroupOf(CharacterRoleType.Warrior).Work == TribeWork.ExceptBoss && GroupOf(CharacterRoleType.Guard).Work == TribeWork.ExceptBoss, "The fight with the boss must wait for the player: " + Groups);
         yield return StayIdle("The only enemy stands beside the boss asleep in the fog", fighters);
         boss.gameObject.SetActive(true);
         yield return StayIdle("The only enemy stands beside the boss", fighters);
@@ -1520,15 +1569,15 @@ public static class RoundPlayCheck
         Post(enemies[0], lair + Vector3.right * 2.5f, false);
         yield return Until(() => fighters.All(unit => unit.Current == SquadOrderRunner.Order.Return || IsIdleAtHome(unit)), Thinks, () => "the enemy has come to the boss, those who were sent do not turn back: " + Describe(Tribe));
         yield return ComeHome("Fighters called back", fighters);
-        Automation.Set(UpgradeType.AutoBoss, true);
+        AllowBoss(true);
         yield return Until(() => fighters.All(unit => unit.Target == boss || unit.Target == enemies[0]), Thinks, () => "nobody goes to the boss and its neighbour: " + Describe(Tribe));
 
-        // The switch goes off in the middle of the fight, the last time while the automation of the fighters is off too. One was sent by the automation or has started the fight itself,
+        // The player forbids the boss in the middle of the fight, the last time while the automation of the fighters is off too. One was sent by the automation or has started the fight itself,
         // the other has the order of the player.
         enemies[0].gameObject.SetActive(false);
         foreach (var (itself, isLate) in new[] { (false, false), (true, false), (true, true) })
         {
-            Automation.Set(UpgradeType.AutoBoss, true);
+            AllowBoss(true);
             for (int i = 0; i < fighters.Length; i++) Put(fighters[i], lair + new Vector3(i * 3f - 1.5f, 0f, -1f));
             yield return Until(() => fighters.All(unit => unit.Target == boss), Thinks, () => "nobody fights with the boss: " + Describe(Tribe));
             Require(fighters[1].TryAttack(boss), "A guard has refused to attack the boss");
@@ -1541,7 +1590,7 @@ public static class RoundPlayCheck
                 }, Thinks, () => "a free fighter does not start the fight with the allowed boss: " + Describe(Tribe));
             else Require(fighters[0].IsAutomatic && fighters[0].IsSentTo(boss), "The automation has not sent the fighter to the boss: " + Describe(Tribe));
             if (isLate) Automation.Set(UpgradeType.AutoFight, false);
-            Automation.Set(UpgradeType.AutoBoss, false);
+            AllowBoss(false);
             if (isLate)
             {
                 Require(fighters[0].Target == boss, "Without the automation a fighter ends its fight itself: " + Describe(Tribe));
@@ -1550,7 +1599,7 @@ public static class RoundPlayCheck
                 {
                     boss.ResetHealthToMaxHealth();
                     return fighters[0].Current == SquadOrderRunner.Order.Return;
-                }, Thinks, () => "a fight at the boss that no switch has ended goes on: " + Describe(Tribe));
+                }, Thinks, () => "a fight at the boss goes on under the automation: " + Describe(Tribe));
             }
             for (float end = Time.time + 2f; Time.time < end;)
             {
@@ -1580,13 +1629,13 @@ public static class RoundPlayCheck
             enemy.gameObject.SetActive(false);
         }
         boss.ResetHealthToMaxHealth();
-        Debug.Log("[RoundPlayCheck] nobody fights at the boss without its switch");
+        Debug.Log("[RoundPlayCheck] nobody fights at the boss until the groups may");
     }
 
     private static IEnumerator CheckAutoFighting()
     {
         SquadOrderRunner[] fighters = Units(CharacterRoleType.Warrior, CharacterRoleType.Guard);
-        Require(Automation.UnitsOf(UpgradeType.AutoBoss).Select(RunnerOf).SequenceEqual(fighters), "Warriors and guards fight with the boss");
+        Require(Automation.UnitsOf(UpgradeType.AutoFight).Select(RunnerOf).SequenceEqual(fighters), "Warriors and guards fight by themselves");
         Health boss = RoundManager.Instance.Boss;
         List<Health> enemies = AllEnemies.Where(enemy => enemy != boss).ToList();
         for (int i = 0; i < enemies.Count; i++) enemies[i].transform.position = OnPath(2 + i * 3) + Vector3.up * enemies[i].transform.position.y;
@@ -1600,9 +1649,9 @@ public static class RoundPlayCheck
         Automation.Set(UpgradeType.AutoFight, true);
         IEnumerator GoToNearest() => Until(() => fighters.All(unit => unit.Target == enemies[0]), Thinks, () => "the fighters do not go to the nearest enemy: " + Describe(Tribe));
         yield return GoToNearest();
-        Automation.Set(UpgradeType.AutoBoss, true);
-        Automation.Set(UpgradeType.AutoBoss, false);
-        Require(fighters.All(unit => unit.IsSentTo(enemies[0])), "Only the attack on the boss must be cancelled: " + Describe(Tribe));
+        AllowBoss(true);
+        AllowBoss(false);
+        Require(fighters.All(unit => unit.IsSentTo(enemies[0])), "The boss is allowed or not, the nearest enemy is the same: " + Describe(Tribe));
         Require(fighters[1].TryAttack(enemies[0]), "A guard has refused to attack");
         Automation.Set(UpgradeType.AutoFight, false);
         Require(fighters[1].IsSentTo(enemies[0]), "The order of the player was cancelled: " + Describe(Tribe));
@@ -1619,12 +1668,12 @@ public static class RoundPlayCheck
 
         yield return StayIdle("Nobody has allowed to attack the boss", fighters);
         Require(FogOfWar.Current.IsOpen(boss.transform.position) && boss.CurrentHealth == boss.MaximumHealth, "The boss must be out of the fog and unhurt");
-        Automation.Set(UpgradeType.AutoBoss, true);
-        yield return SwitchesInFile();
+        AllowBoss(true);
+        yield return InFile(slot => slot.Groups.Count(group => group.Work == TribeWork.WithBoss) == 2, "The allowed fight with the boss is not in the slot file");
         yield return Until(() => fighters.All(unit => unit.Target == boss), Thinks, () => "nobody goes to the boss: " + Describe(Tribe));
-        Automation.Set(UpgradeType.AutoBoss, false);
+        AllowBoss(false);
         Require(fighters.All(unit => unit.Current == SquadOrderRunner.Order.Return), "Those who go to the boss must go home: " + Describe(Tribe));
-        Automation.Set(UpgradeType.AutoBoss, true);
+        AllowBoss(true);
         Debug.Log($"[RoundPlayCheck] automatic fights work, {Souls} souls");
     }
 
@@ -1661,7 +1710,7 @@ public static class RoundPlayCheck
         RequireWork();
         yield return StayIdle("There is no round", worker);
         Object.Destroy(node.gameObject);
-        Require(SwitchedOn == "AutomationPanel AutoGather AutoFight AutoBoss", $"All switches must be on, now it is '{SwitchedOn}'");
+        Require(SwitchedOn == "AutomationPanel AutoGather AutoFight" && Groups == "Worker AnyResource flees, Warrior WithBoss flees, Guard WithBoss flees, Scientist AtTable", $"All switches must be on, now it is '{SwitchedOn}', {Groups}");
         yield return ReloadSwitches(RoundManager.RoundState.AtBase);
         Debug.Log($"[RoundPlayCheck] the automation is silent without a round, {Souls} souls");
     }

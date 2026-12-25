@@ -348,7 +348,8 @@ namespace GameResources
 #if UNITY_EDITOR
         private void ApplyInitialSpriteInEditor()
         {
-            if (this == null || Application.isPlaying)
+            // Not in the prefab itself: every import would give it another picture and change the file.
+            if (this == null || Application.isPlaying || UnityEditor.EditorUtility.IsPersistent(this))
             {
                 return;
             }

@@ -76,7 +76,14 @@ namespace GameModes
         /// <summary>Places the thing on the current cell.</summary>
         public bool TryPlace()
         {
-            if (_plan == null || !_plan.Build(Cell)) return false;
+            if (_plan == null) return false;
+            Vector3 place = BaseGrid.ToWorld(Cell, _plan.Prefab.Size);
+            if (!_plan.Build(Cell))
+            {
+                Sound.Play(SoundId.UiError);
+                return false;
+            }
+            Sound.Play(SoundId.BuildPlaced, place);
             Cancel();
             return true;
         }

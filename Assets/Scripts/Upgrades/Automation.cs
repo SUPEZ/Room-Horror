@@ -17,7 +17,7 @@ public sealed class Automation : MonoBehaviour
 {
     private const float ThinkInterval = 1f; // it searches the scene
     private const float SightMargin = 2f; // a worker stands beside the resource, not in it, and sees a body, not its centre
-    private const float SameWall = 1f; // nearer than this a scientist already stands at it
+    private const float SameWall = 1.6f; // nearer than this a scientist already stands at it: the walls of one corridor cell are less than a metre apart, and it stops up to 0.7 m away from its own
     private const int WallTries = 5; // each asks for a way through the dungeon
 
     /// <summary>Every switch is called after the node that gives it. In the order of the window.</summary>
@@ -186,7 +186,8 @@ public sealed class Automation : MonoBehaviour
 
             // One that is stuck finds nothing either, that says nothing about the others.
             if (isAtBase && !isHopeless && runner.CanReach(DungeonMaster.Current.FeedingPoint(unit.transform.position))) hopeless.Add(group);
-            if (runner.Current != Order.Return && (!isAtBase || (unit.Gatherer && unit.Gatherer.Cargo > 0))) GoHome(runner);
+            // A scientist waits for a place at a table where it stands: it would leave every spot the player sends it to.
+            if (group.Work != TribeWork.AtTable && runner.Current != Order.Return && (!isAtBase || (unit.Gatherer && unit.Gatherer.Cargo > 0))) GoHome(runner);
         }
     }
 
@@ -251,9 +252,11 @@ public sealed class Automation : MonoBehaviour
     /// <summary>Any wall without enemies beside it, a near one more often.</summary>
     private bool TryInspect(SquadOrderRunner scientist)
     {
-        _walls ??= FogOfWar.Current.OpenWalls().Where(wall => !IsGuarded(wall)).ToList();
+        _walls ??= FogOfWar.Current.OpenWalls().ToList();
         Vector3 from = scientist.transform.position;
-        foreach (Vector3 wall in _walls.Where(wall => Vector3.Distance(wall, from) > SameWall).OrderBy(wall => Vector3.Distance(wall, from) * Random.value).Take(WallTries))
+        // Enemies come last: every wall against every enemy is a hundred thousand distances in a long round.
+        foreach (Vector3 wall in _walls.Where(wall => Vector3.Distance(wall, from) > SameWall).OrderBy(wall => Vector3.Distance(wall, from) * Random.value)
+            .Where(wall => !IsGuarded(wall)).Take(WallTries))
             if (CanChoose(scientist, wall)) return scientist.TryInspect(wall);
         return false;
     }

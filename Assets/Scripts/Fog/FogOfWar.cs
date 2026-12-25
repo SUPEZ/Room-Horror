@@ -176,7 +176,11 @@ public class FogOfWar : MonoBehaviour
         if (_sleeping.TryGetValue(cell, out List<GameObject> things))
         {
             foreach (GameObject thing in things)
-                if (thing != null) thing.SetActive(true);
+            {
+                if (thing == null) continue;
+                thing.SetActive(true);
+                if (thing.layer == SquadOrderRunner.HostileLayer) Sound.Play(SoundId.EnemyWake);
+            }
             _sleeping.Remove(cell);
         }
 
@@ -199,11 +203,14 @@ public class FogOfWar : MonoBehaviour
     /// <summary>Places in front of the walls of the open part of a round, as near as one can come. The base has none.</summary>
     public IEnumerable<Vector3> OpenWalls()
     {
+        // Asked once: the planner works them out anew every time, for a thousand walls of a long round that was a visible jerk.
+        RectInt baseCells = _generator.BaseCells;
+        Vector3 zero = _generator.CellToWorld(Vector2Int.zero);
         foreach (Vector2Int cell in _open)
         {
-            if (_generator.BaseCells.Contains(cell)) continue;
+            if (baseCells.Contains(cell)) continue;
             foreach (Vector2Int step in RoundLayout.Directions)
-                if (!_layout.AreLinked(cell, cell + step)) yield return Vector3.MoveTowards(_generator.CellToWorld(cell), _generator.CellToWorld(cell + step), ToWall);
+                if (!_layout.AreLinked(cell, cell + step)) yield return zero + new Vector3(cell.x * CellSize + step.x * ToWall, 0f, cell.y * CellSize + step.y * ToWall);
         }
     }
 

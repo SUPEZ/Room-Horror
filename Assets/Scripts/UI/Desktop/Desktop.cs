@@ -67,6 +67,7 @@ public sealed class Desktop : MonoBehaviour
     private Rect _fittedTo;
     private DesktopWindow _active;
     private float _nextRefresh;
+    private bool _started;
 
     private void Start()
     {
@@ -116,6 +117,8 @@ public sealed class Desktop : MonoBehaviour
 
         DungeonMaster.Clicked += OpenDungeonMaster;
         Loc.Changed += TranslateCaptions;
+        _started = true;
+        Sound.Play(SoundId.UiStartup);
     }
 
     private void OnDestroy()
@@ -178,6 +181,7 @@ public sealed class Desktop : MonoBehaviour
 
     public void Open(DesktopWindow window)
     {
+        if (_started && !window.gameObject.activeSelf) Sound.Play(SoundId.UiWindowOpen);
         window.gameObject.SetActive(true);
         GameObject task = _tasks[window].gameObject;
         if (!task.activeSelf) task.transform.SetAsLastSibling();
@@ -190,6 +194,7 @@ public sealed class Desktop : MonoBehaviour
 
     private void Hide(DesktopWindow window)
     {
+        if (_started && window.gameObject.activeSelf) Sound.Play(SoundId.UiWindowClose);
         window.gameObject.SetActive(false);
         if (_active == window) Focus(null);
     }
@@ -222,6 +227,8 @@ public sealed class Desktop : MonoBehaviour
     {
         EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = Input.mousePosition }, _hits);
         Transform pressed = _hits.Count > 0 ? _hits[0].gameObject.transform : null;
+        GameObject clicked = pressed && Input.GetMouseButtonDown(0) ? ExecuteEvents.GetEventHandler<IPointerClickHandler>(pressed.gameObject) : null;
+        if (clicked && (!clicked.TryGetComponent(out Selectable control) || control.IsInteractable())) Sound.Play(SoundId.UiClick);
         bool inTaskbar = pressed && pressed.IsChildOf(_taskbar);
         if (!pressed || !(pressed.IsChildOf(_startMenu) || pressed.IsChildOf(_startButton.transform))) ShowStartMenu(false);
         if (!inTaskbar) Focus(pressed ? pressed.GetComponentInParent<DesktopWindow>() : null);

@@ -222,6 +222,11 @@ public sealed class SaveSlot
         {
             SaveSlot slot = JsonUtility.FromJson<SaveSlot>(File.ReadAllText(path)) ?? throw new ArgumentException("the file is empty");
             if (slot.Round.WithBlueprint) slot.Round.Perks |= RoundPerks.Blueprint;
+            foreach (TribeGroup group in slot.Groups)
+            {
+                TribeWork[] choices = TribeBehavior.ChoicesOf(group.Role);
+                if (Array.IndexOf(choices, group.Work) < 0) group.Work = choices[0]; // FirstWait, or a work of a newer version
+            }
             return slot;
         }
         catch (Exception exception) when (exception is ArgumentException || exception is IOException)

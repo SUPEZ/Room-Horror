@@ -1,0 +1,312 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 07224f66c045a2540af485e1519a2115, type: 3}
+  m_Name: SoundTable
+  m_EditorClassIdentifier: Assembly-CSharp::SoundTable
+  Near: 8
+  Pan: 0.6
+  Fade: 1.5
+  Rows:
+  - Id: 0
+    Clips:
+    - {fileID: 8300000, guid: 7e4a57d7c2e33f64ba9494467f43aba9, type: 3}
+    Volume: 1
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 1
+    Clips:
+    - {fileID: 8300000, guid: 44ac7ed84d8bd5e41a706e6cbdc4385f, type: 3}
+    Volume: 0.4
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 2
+    Clips:
+    - {fileID: 8300000, guid: cc7659fbc10f39749a761dd86e90ddfe, type: 3}
+    Volume: 0.25
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 3
+    Clips:
+    - {fileID: 8300000, guid: 76328241fd3ded341939c556bcc445bc, type: 3}
+    Volume: 0.25
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 4
+    Clips:
+    - {fileID: 8300000, guid: cb7d4a2598728ab448cfc1f77ed93b70, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 1
+  - Id: 5
+    Clips:
+    - {fileID: 8300000, guid: b9d26163bff31d84aa5aa50a200d58d3, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0.15
+    Yields: 1
+  - Id: 6
+    Clips:
+    - {fileID: 8300000, guid: 53679a5cd91198143b6a87cee4822112, type: 3}
+    Volume: 1
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 7
+    Clips:
+    - {fileID: 8300000, guid: d55f764164e1d6c4ba02d8ff07352547, type: 3}
+    Volume: 1
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 8
+    Clips:
+    - {fileID: 8300000, guid: 5e9e839d7ac9e754ca154434cc3f287e, type: 3}
+    Volume: 1
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 9
+    Clips:
+    - {fileID: 8300000, guid: e68958f4175fd134ca515dea08dcdd85, type: 3}
+    Volume: 0.1
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 10
+    Clips:
+    - {fileID: 8300000, guid: c71affd55d66a0f4682d9dbf4545f571, type: 3}
+    Volume: 0.5
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 11
+    Clips:
+    - {fileID: 8300000, guid: afd052e0600aa664c88a517f55f09cae, type: 3}
+    Volume: 0.4
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 12
+    Clips:
+    - {fileID: 8300000, guid: 66459cc382bacf048ae98aaae8af3264, type: 3}
+    - {fileID: 8300000, guid: dd4a80b6896fe0d4bb4375e1c0ec7817, type: 3}
+    - {fileID: 8300000, guid: 7fe9c5c26d7061348b8a3c95aba03d22, type: 3}
+    Volume: 0.5
+    PitchSpread: 0.05
+    Range: 45
+    Voices: 3
+    Interval: 0.06
+    Yields: 0
+  - Id: 13
+    Clips:
+    - {fileID: 8300000, guid: 9bb0bd7a60fbdb24db9e02b597a553bf, type: 3}
+    - {fileID: 8300000, guid: 5337bff43a83cac4faf138c7aaea2445, type: 3}
+    - {fileID: 8300000, guid: 16c721c3721c5b04c8440560fdb1b438, type: 3}
+    Volume: 0.5
+    PitchSpread: 0.05
+    Range: 45
+    Voices: 3
+    Interval: 0.06
+    Yields: 0
+  - Id: 14
+    Clips:
+    - {fileID: 8300000, guid: a8b1470e8fa3f694eb4ce7649c35e46e, type: 3}
+    Volume: 0.5
+    PitchSpread: 0.04
+    Range: 45
+    Voices: 2
+    Interval: 0.08
+    Yields: 0
+  - Id: 15
+    Clips:
+    - {fileID: 8300000, guid: cde765b50b07c2649be14f002e5677fd, type: 3}
+    Volume: 0.25
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0.3
+    Yields: 0
+  - Id: 16
+    Clips:
+    - {fileID: 8300000, guid: 432c0f7f475f0ba4e9fc399574d983eb, type: 3}
+    Volume: 0.25
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0.05
+    Yields: 0
+  - Id: 17
+    Clips:
+    - {fileID: 8300000, guid: e2da06aff18a1264bba348a088c3bf01, type: 3}
+    Volume: 0.4
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0.05
+    Yields: 0
+  - Id: 18
+    Clips:
+    - {fileID: 8300000, guid: 4980b1896c9a01645bd616cc5fd7e8da, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 1
+    Yields: 0
+  - Id: 19
+    Clips:
+    - {fileID: 8300000, guid: a7c4e463fcc5dcd4097f6cd5acefce10, type: 3}
+    - {fileID: 8300000, guid: 0f65c6b765c65d44087136b37a54b9e6, type: 3}
+    - {fileID: 8300000, guid: eaed4d441435c4742b48d290c296ad57, type: 3}
+    Volume: 0.3
+    PitchSpread: 0.06
+    Range: 30
+    Voices: 2
+    Interval: 0.12
+    Yields: 0
+  - Id: 20
+    Clips:
+    - {fileID: 8300000, guid: e00acec982279b54d966a0cceff9de2a, type: 3}
+    Volume: 0.3
+    PitchSpread: 0.03
+    Range: 45
+    Voices: 1
+    Interval: 0.25
+    Yields: 0
+  - Id: 21
+    Clips:
+    - {fileID: 8300000, guid: 8ded41317f580c54298037ed8cca3ffb, type: 3}
+    Volume: 0.5
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 22
+    Clips:
+    - {fileID: 8300000, guid: eab45d66e7958694f94a4967c66a2762, type: 3}
+    Volume: 0.5
+    PitchSpread: 0
+    Range: 45
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 23
+    Clips:
+    - {fileID: 8300000, guid: 51fa6c4c3a3dca742ac62514e34fd3e6, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 24
+    Clips:
+    - {fileID: 8300000, guid: c681e683123c9574dbe9af70766a96b2, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 25
+    Clips:
+    - {fileID: 8300000, guid: 2db9e239fd4662f46bffe017e70166b5, type: 3}
+    Volume: 0.3
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 26
+    Clips:
+    - {fileID: 8300000, guid: c7389cae66b60cd4ea82368307cb33f0, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 27
+    Clips:
+    - {fileID: 8300000, guid: 3723344b98b3c3949b86a2a380482da6, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 1
+  - Id: 28
+    Clips:
+    - {fileID: 8300000, guid: aa16b61ad15420146ad096becce3f407, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 29
+    Clips:
+    - {fileID: 8300000, guid: c6efb44dfe220494a91045e3d5fafd3d, type: 3}
+    Volume: 0.2
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0.5
+    Yields: 1
+  - Id: 30
+    Clips:
+    - {fileID: 8300000, guid: 26a35f32bbeae1146a1ea4a81d6202af, type: 3}
+    Volume: 0.1
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 31
+    Clips:
+    - {fileID: 8300000, guid: c422c31c0f8e09b47ac9a8e164a8b68d, type: 3}
+    Volume: 0.1
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0

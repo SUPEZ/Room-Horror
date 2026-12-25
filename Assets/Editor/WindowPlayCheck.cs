@@ -17,7 +17,8 @@ using static PlayCheck;
 /// <summary>
 /// Drags, resizes and reads the windows of the desktop in Play Mode (docs-roomhorror/specs/desktop-ui.md, UI-1…UI-7 and UI-9…UI-12),
 /// walks over the tree of upgrades (docs-roomhorror/specs/upgrades.md, UPG-1…UPG-8, UPG-13 and UPG-15)
-/// and over the window of the automation (docs-roomhorror/specs/automation.md, AUT-1…AUT-3).
+/// over the window of the automation (docs-roomhorror/specs/automation.md, AUT-1…AUT-3)
+/// and over the tab «Поведение» (docs-roomhorror/specs/behavior.md, BHV-1, BHV-2, BHV-4, BHV-5, BHV-9 and BHV-13).
 /// Run it from the menu or with -batchmode -executeMethod WindowPlayCheck.Run. It uses its own save slot.
 /// </summary>
 [InitializeOnLoad]
@@ -39,7 +40,8 @@ public static class WindowPlayCheck
     [MenuItem("Tools/Room Horror/Check the Desktop Windows (Play Mode)")]
     public static void Run() => PlayCheck.Start(nameof(WindowPlayCheck), CheckSlot, slot =>
     {
-        slot.Squad = Enumerable.Repeat(CharacterRoleType.Worker, 12).ToList();
+        slot.Squad = Enumerable.Repeat(CharacterRoleType.Worker, 12).Concat(Enumerable.Repeat(CharacterRoleType.Scientist, 6))
+            .Append(CharacterRoleType.Warrior).ToList();
         slot.Blueprints = Enum.GetValues(typeof(MachineType)).Cast<MachineType>().ToList();
         slot.Machines = new List<int> { 1 };
         slot.MachineCells = new List<Vector2Int> { new Vector2Int(4, 5) };
@@ -76,7 +78,9 @@ public static class WindowPlayCheck
         CheckOldWidth();
         yield return CheckReset();
         yield return CheckUpgrades();
+        yield return CheckBehavior(); // before the automation: the hints name its nodes
         yield return CheckAutomation(); // after the upgrades: they need a tree with nothing learnt
+        yield return CheckBehaviorWithAutomation();
         CheckMessageBox();
     }
 
@@ -536,7 +540,8 @@ public static class WindowPlayCheck
                 $"{items[i].name} is not where it was left: {items[i].Rect} instead of {stored[i]}");
     }
 
-    /// <summary>The window of the resources was made for three of them. A player who has only moved it sees the fourth, a chosen width stays.</summary>
+    /// <summary>The window of the resources was made for three of them, the one of the automation for five rows.
+    /// A player who has only moved them sees today's sizes, a chosen size stays.</summary>
     private static void CheckOldWidth()
     {
         const string key = "RoomHorror.Settings";
@@ -545,13 +550,18 @@ public static class WindowPlayCheck
         MethodInfo load = typeof(GameSettings).GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic);
         try
         {
-            foreach ((string name, float before, float after) in new[] { ("Resources Window", 356f, 471f), ("Resources Window", 300f, 300f), ("Map Window", 356f, 356f) })
+            foreach ((string name, Vector2 before, Vector2 after) in new[]
+            {
+                ("Resources Window", new Vector2(356f, 74f), new Vector2(471f, 74f)), ("Resources Window", new Vector2(300f, 74f), new Vector2(300f, 74f)),
+                ("Map Window", new Vector2(356f, 272f), new Vector2(356f, 272f)),
+                ("Automation Window", new Vector2(340f, 272f), new Vector2(340f, 184f)), ("Automation Window", new Vector2(340f, 250f), new Vector2(340f, 250f))
+            })
             {
                 var old = new GameSettings.Data();
-                old.Places.Add(new GameSettings.StoredPlace { Name = name, Place = new ScreenPlace { Gap = new Vector2(40f, 50f), Size = new Vector2(before, 74f) } });
+                old.Places.Add(new GameSettings.StoredPlace { Name = name, Place = new ScreenPlace { Gap = new Vector2(40f, 50f), Size = before } });
                 PlayerPrefs.SetString(key, JsonUtility.ToJson(old));
                 ScreenPlace place = ((GameSettings.Data)load.Invoke(null, null)).Places.Single().Place;
-                Require(place.Size == new Vector2(after, 74f) && place.Gap == new Vector2(40f, 50f), $"{name} of the width {before} is read as {place.Size} at {place.Gap}");
+                Require(place.Size == after && place.Gap == new Vector2(40f, 50f), $"{name} of the size {before} is read as {place.Size} at {place.Gap}");
             }
         }
         finally
@@ -561,6 +571,8 @@ public static class WindowPlayCheck
         }
         var home = Field<ScreenPlace>(Window("Resources"), "_home");
         Require(home.Size.x == 471f, $"the window of the resources is {home.Size.x} wide at first, GameSettings gives 471 to old places");
+        home = Field<ScreenPlace>(Window("Automation"), "_home");
+        Require(home.Size.y == 184f, $"the window of the automation is {home.Size.y} high at first, GameSettings gives 184 to old places");
     }
 
     // ===== UI-11 =====
@@ -755,6 +767,209 @@ public static class WindowPlayCheck
         ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, pointer, ExecuteEvents.scrollHandler);
     }
 
+    // ===== The tab «Поведение» =====
+
+    private static DesktopWindow Master => Window("Dungeon Master");
+    private static GroupRow[] GroupRows => Master.GetComponentsInChildren<GroupRow>();
+    private static string RoleName(CharacterRoleType role) => Loc.T(CharacterSpawner.Instance.GetRole(role).Title);
+    private static string NodeName(UpgradeType type) => Loc.T(Upgrades.Current.Tree.Nodes.First(node => node.Type == type).Title);
+    private static string Hint(GroupRow row) => Field<TMP_Text>(row, "_hint") is var hint && hint.gameObject.activeSelf ? hint.text : null;
+    private static string Activity(GroupRow row) => Field<TMP_Text>(row, "_activity").text;
+    private static string Choice(GroupRow row) => row.Choice.GetComponentInChildren<TMP_Text>().text;
+
+    /// <summary>The row of a group: the first one of a role is «Роль: N», the others are «Роль, группа 2: N».</summary>
+    private static GroupRow Row(CharacterRoleType role, int group = 1) =>
+        GroupRows.FirstOrDefault(row => row.Title.text.StartsWith(group == 1 ? RoleName(role) + ":" : Loc.F("{0}, группа {1}: {2}", RoleName(role), group, "")));
+
+    private static SaveSlot Stored()
+    {
+        SaveSlot.Flush();
+        return JsonUtility.FromJson<SaveSlot>(File.ReadAllText(Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json"))); // the disk, not the memory
+    }
+
+    private static TribeGroup StoredGroup(CharacterRoleType role, int group = 1) => Stored().Groups.Where(stored => stored.Role == role).ElementAt(group - 1);
+
+    private static void Click(Component thing)
+    {
+        var rect = (RectTransform)thing.transform;
+        Vector2 at = RectTransformUtility.WorldToScreenPoint(s_camera, rect.TransformPoint(rect.rect.center));
+        Mouse(at, at);
+    }
+
+    /// <summary>Opens the list of works of a row with the mouse and gives its commands.</summary>
+    private static IEnumerator Choose(GroupRow row, string caption, bool isKnown = true)
+    {
+        Click(row.Choice);
+        yield return null;
+        var menu = Field<PopupMenu>(Master.GetComponent<DungeonMasterWindow>(), "_menu");
+        Button command = Field<RectTransform>(menu, "_list").GetComponentsInChildren<Button>().FirstOrDefault(button => button.name == caption);
+        Require(menu.IsOpen && command, $"the list of works has no «{caption}»");
+        Require(command.interactable == isKnown, $"«{caption}» is {(command.interactable ? "not grey" : "grey")}");
+        Click(command);
+        if (menu.IsOpen) menu.Close();
+        yield return new WaitForSecondsRealtime(0.4f);
+    }
+
+    /// <summary>Every text of the tab has room in the smallest window, on both languages.</summary>
+    private static IEnumerator CheckTabTexts(string state)
+    {
+        var view = Master.GetComponent<DungeonMasterWindow>();
+        if (Master.IsMaximised) Master.ToggleMaximised();
+        Master.Put(new Rect(Master.Rect.position, Minimum(Master)));
+        var problems = new List<string>();
+        foreach (var language in new[] { Loc.Language.Russian, Loc.Language.English })
+        {
+            GameSettings.Current.Language = language;
+            GameSettings.Save();
+            yield return new WaitForSecondsRealtime(0.4f);
+            view.enabled = false;
+            // A long but ordinary mix of what the units of a group do.
+            foreach (GroupRow row in GroupRows)
+                Field<TMP_Text>(row, "_activity").text = string.Join(", ", Loc.F("осматривают стены: {0}", 12), Loc.F("под управлением: {0}", 1), Loc.F("без места у стола: {0}", 12));
+            yield return null;
+            Render();
+            foreach (TMP_Text text in Master.GetComponentsInChildren<TMP_Text>())
+            {
+                Vector2 size = text.rectTransform.rect.size, needs = text.GetPreferredValues(text.text, size.x, 0f);
+                bool cut = text.overflowMode == TextOverflowModes.Ellipsis;
+                if ((!cut && needs.x > size.x + 1f) || needs.y > size.y + 1f) problems.Add($"{language}, {state}: {text.name} \"{text.text}\" needs {needs}, has {size}");
+            }
+            FindOutside(Master, $"{language}, {state}", problems);
+            view.enabled = true;
+        }
+
+        GameSettings.Current.Language = Loc.Language.Russian;
+        GameSettings.Save();
+        Require(problems.Count == 0, "texts of the behaviour do not fit:\n" + string.Join("\n", problems.Distinct()));
+        Master.ToggleMaximised(); // all rows are seen again
+        yield return new WaitForSecondsRealtime(0.4f);
+    }
+
+    private static IEnumerator OpenBehavior()
+    {
+        yield return SetScreen(Screens[0], 0f);
+        Home();
+        foreach (DesktopWindow other in Windows) s_desktop.Close(other);
+        s_desktop.Open(Master);
+        yield return new WaitForSecondsRealtime(0.4f);
+        TabStrip tabs = Master.GetComponentInChildren<TabStrip>(true);
+        Button[] buttons = Field<Button[]>(tabs, "_tabs");
+        Require(buttons.Length == 4 && buttons[3].gameObject.activeInHierarchy, $"the dungeon master has {buttons.Length} tabs");
+        Click(buttons[3]);
+        Master.ToggleMaximised();
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(tabs.Current == 3 && buttons[3].GetComponentInChildren<TMP_Text>().text == Loc.T("Поведение"), "the fourth tab is not «Поведение»");
+    }
+
+    // BHV-1…BHV-5, UI-17. Runs while no node of the automation is learnt.
+    private static IEnumerator CheckBehavior()
+    {
+        const CharacterRoleType worker = CharacterRoleType.Worker, warrior = CharacterRoleType.Warrior, scientist = CharacterRoleType.Scientist;
+        yield return OpenBehavior();
+        Require(!Upgrades.Has(UpgradeType.AutomationPanel) && !Upgrades.Has(UpgradeType.AutoGather), "the step needs a tree without the automation");
+
+        // One group for every role that is alive, in the order of the roles, with its defaults.
+        string Titles() => string.Join(" | ", GroupRows.Select(row => row.Title.text));
+        string expected = string.Join(" | ", Loc.F("{0}: {1}", RoleName(warrior), 1), Loc.F("{0}: {1}", RoleName(worker), 12), Loc.F("{0}: {1}", RoleName(scientist), 6));
+        Require(Titles() == expected, $"the rows are {Titles()} instead of {expected}");
+        foreach (var (role, work, flees) in new[] { (warrior, "Всех, кроме босса", true), (worker, "Любой ресурс", false), (scientist, "Работать у стола", false) })
+        {
+            GroupRow row = Row(role);
+            Require(Choice(row) == Loc.T(work) && row.Flees.isOn == flees && Activity(row) != "", $"the new group of {role}: {Choice(row)}, flees {row.Flees.isOn}, {Activity(row)}");
+            Require(row.NewGroup.gameObject.activeSelf && !row.Take.gameObject.activeSelf && !row.GiveBack.gameObject.activeSelf && !row.Remove.gameObject.activeSelf, $"the first group of {role} has other buttons");
+        }
+
+        // BHV-2, what is missing
+        string notLearnt = Loc.F("изучите «{0}» в дереве улучшений", NodeName(UpgradeType.AutoGather));
+        Require(Hint(Row(worker)) == notLearnt, $"the workers without their node: {Hint(Row(worker))}");
+        List<MachineType> blueprints = SaveSlot.Current.Blueprints.ToList();
+        SaveSlot.Current.Blueprints.Remove(MachineType.ScholarTable);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(Hint(Row(scientist)) == Loc.T("чертёж стола лежит в подземелье"), $"no blueprint of the table: {Hint(Row(scientist))}");
+        yield return CheckTabTexts("no blueprint");
+        SaveSlot.Current.Blueprints = blueprints;
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(Hint(Row(scientist)) == Loc.T("стол ставится на вкладке «Станки»"), $"no table: {Hint(Row(scientist))}");
+        Require(Activity(Row(scientist)).Contains(Loc.F("без места у стола: {0}", 6)), $"6 scientists and no table: {Activity(Row(scientist))}");
+
+        // A small table seats one (ECO-16).
+        foreach (ResourceType type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 1000);
+        Vector2Int cell = (from y in Enumerable.Range(0, BaseGrid.Size.y)
+                           from x in Enumerable.Range(0, BaseGrid.Size.x)
+                           select new Vector2Int(x, y)).First(free => BaseGrid.Check(free, 2) == BaseGrid.Place.Free);
+        Require(ScholarTables.Current.TryBuild(cell), $"no table at {cell}");
+        yield return Until(() => Activity(Row(scientist)).Contains(Loc.F("без места у стола: {0}", 5)), 5f, () => $"one table for 6 scientists: {Activity(Row(scientist))}");
+        Require(Hint(Row(scientist)) == null, $"a hint with a table standing: {Hint(Row(scientist))}");
+
+        // BHV-4, BHV-5: groups with the mouse
+        Click(Row(worker).NewGroup);
+        yield return new WaitForSecondsRealtime(0.4f);
+        GroupRow second = Row(worker, 2);
+        Require(second && GroupRows.Length == 4 && GroupRows[2] == second, $"the new group: {Titles()}");
+        TribeGroup added = StoredGroup(worker, 2);
+        Require(second.Title.text == Loc.F("{0}, группа {1}: {2}", RoleName(worker), 2, 0) && added.Work == TribeWork.AnyResource && !added.Flees, $"the new group is not empty or not default: {second.Title.text}, {added.Work}, {added.Flees}");
+        Require(!second.NewGroup.gameObject.activeSelf && second.Take.interactable && !second.GiveBack.interactable && second.Remove.gameObject.activeSelf, "the buttons of an empty group");
+
+        int InSecond() => Stored() is var slot ? slot.SquadGroups.Count(number => slot.Groups[number].Role == worker && slot.Groups.Take(number).Any(group => group.Role == worker)) : 0;
+        foreach (var (plus, count) in new[] { (true, 1), (true, 2), (false, 1) })
+        {
+            Click(plus ? Row(worker, 2).Take : Row(worker, 2).GiveBack);
+            yield return new WaitForSecondsRealtime(0.4f);
+            Require(Row(worker, 2).Title.text == Loc.F("{0}, группа {1}: {2}", RoleName(worker), 2, count) && Row(worker).Title.text == Loc.F("{0}: {1}", RoleName(worker), 12 - count) && InSecond() == count,
+                $"after {(plus ? "+" : "−")}: {Titles()}, {InSecond()} in the slot");
+        }
+
+        yield return Choose(Row(worker, 2), Loc.T("Железо"));
+        Require(Choice(Row(worker, 2)) == Loc.T("Железо") && StoredGroup(worker, 2).Work == TribeWork.Iron && StoredGroup(worker).Work == TribeWork.AnyResource,
+            $"the chosen iron: {Choice(Row(worker, 2))}, {StoredGroup(worker, 2).Work}");
+        foreach (bool flees in new[] { true, false })
+        {
+            Click(Row(worker, 2).Flees.targetGraphic);
+            yield return new WaitForSecondsRealtime(0.4f);
+            Require(Row(worker, 2).Flees.isOn == flees && StoredGroup(worker, 2).Flees == flees && !StoredGroup(worker).Flees, $"a click has not switched «Убегать из боя» to {flees}");
+        }
+        yield return CheckTabTexts("two groups");
+
+        Click(Row(worker, 2).Remove);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(Titles() == expected && InSecond() == 0 && Stored().Groups.Count(group => group.Role == worker) == 1, $"the removed group: {Titles()}, {InSecond()} in the slot");
+
+        // BHV-9: the fight with the boss has to be learnt.
+        string withBoss = Loc.F("{0} — изучите «{1}»", Loc.T("Всех и босса"), NodeName(UpgradeType.AutoBoss));
+        yield return Choose(Row(warrior), withBoss, false);
+        Require(Choice(Row(warrior)) == Loc.T("Всех, кроме босса") && StoredGroup(warrior).Work == TribeWork.ExceptBoss, $"a grey work was chosen: {StoredGroup(warrior).Work}");
+        Master.ToggleMaximised();
+    }
+
+    // BHV-2, BHV-9 with the automation learnt.
+    private static IEnumerator CheckBehaviorWithAutomation()
+    {
+        yield return OpenBehavior();
+        foreach (var (role, type) in new[] { (CharacterRoleType.Worker, UpgradeType.AutoGather), (CharacterRoleType.Warrior, UpgradeType.AutoFight) })
+        {
+            Automation.Set(type, false);
+            yield return new WaitForSecondsRealtime(0.4f);
+            string off = Loc.F("включите «{0}» в окне «Автоматизация»", Loc.T(AutomationWindow.NameOf(type)));
+            Require(Hint(Row(role)) == off, $"{type} is off: {Hint(Row(role))}");
+            yield return CheckTabTexts(type + " is off");
+            Automation.Set(type, true);
+            yield return new WaitForSecondsRealtime(0.4f);
+            Require(Hint(Row(role)) == null, $"{type} is on: {Hint(Row(role))}");
+        }
+
+        Learn(UpgradeType.AutoBoss);
+        yield return Choose(Row(CharacterRoleType.Warrior), Loc.T("Всех и босса"));
+        Require(StoredGroup(CharacterRoleType.Warrior).Work == TribeWork.WithBoss, $"the boss was not chosen: {StoredGroup(CharacterRoleType.Warrior).Work}");
+        Master.ToggleMaximised();
+    }
+
+    private static void Learn(UpgradeType type)
+    {
+        UpgradeTree.Node node = Upgrades.Current.Tree.Nodes.First(candidate => candidate.Type == type);
+        foreach (UpgradeTree.Node before in Upgrades.Current.Missing(node).ToArray()) Learn(before.Type);
+        Require(Upgrades.Has(type) || Upgrades.Current.TryLearn(node), $"{type} cannot be learnt");
+    }
+
     // ===== Automation =====
 
     private static IEnumerator CheckAutomation()
@@ -767,30 +982,13 @@ public static class WindowPlayCheck
         GameObject icon = s_desktop.transform.Find("Icons/Автоматизация Icon").gameObject;
         Toggle Switch(UpgradeType type) => window.transform.Find("Page/Rows/" + type).GetComponent<Toggle>();
         TMP_Text Status(UpgradeType type) => window.transform.Find("Page/Rows/" + type + " Status").GetComponent<TMP_Text>();
-        void Click(Component thing)
-        {
-            var rect = (RectTransform)thing.transform;
-            Vector2 at = RectTransformUtility.WorldToScreenPoint(s_camera, rect.TransformPoint(rect.rect.center));
-            Mouse(at, at);
-        }
-        var retreat = window.transform.Find("Page/Rows/WorkersRetreat").GetComponent<Toggle>();
-        var retreatStatus = window.transform.Find("Page/Rows/WorkersRetreat Status").GetComponent<TMP_Text>();
-        bool Stored(UpgradeType type)
-        {
-            SaveSlot.Flush();
-            string file = Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json"); // the disk, not the memory
-            return JsonUtility.FromJson<SaveSlot>(File.ReadAllText(file)).Automation.Contains(type.ToString());
-        }
+        bool Saved(UpgradeType type) => Stored().Automation.Contains(type.ToString());
         void RequireClosed(UpgradeType type) => Require(!Switch(type).interactable && !Switch(type).isOn && Status(type).text == Loc.T("изучите в дереве улучшений"),
             $"the row {type} of a node that is not learnt is not grey: {Switch(type).interactable}, {Switch(type).isOn}, {Status(type).text}");
-        void Learn(UpgradeType type)
-        {
-            UpgradeTree.Node node = Upgrades.Current.Tree.Nodes.First(candidate => candidate.Type == type);
-            foreach (UpgradeTree.Node before in Upgrades.Current.Missing(node).ToArray()) Learn(before.Type);
-            Require(Upgrades.Has(type) || Upgrades.Current.TryLearn(node), $"{type} cannot be learnt");
-        }
 
         // AUT-1, AUT-2: nothing before the node
+        string rows = string.Join(", ", window.GetComponentsInChildren<Toggle>(true).Select(toggle => toggle.name));
+        Require(window.GetComponentsInChildren<Toggle>(true).Length == 3, $"BHV-13, the window has three rows: {rows}");
         Require(!icon.activeSelf, "the icon of the automation is there before its node");
         s_desktop.Open(window);
         yield return new WaitForSecondsRealtime(0.4f);
@@ -798,10 +996,8 @@ public static class WindowPlayCheck
         {
             RequireClosed(type);
             Click(Switch(type).targetGraphic);
-            Require(!Switch(type).isOn && !Stored(type), $"a grey switch can be pressed: {type}");
+            Require(!Switch(type).isOn && !Saved(type), $"a grey switch can be pressed: {type}");
         }
-        Click(retreat.targetGraphic);
-        Require(!retreat.interactable && !retreat.isOn && !SaveSlot.Current.WorkersRetreat && retreatStatus.text == Loc.T("изучите в дереве улучшений"), $"the leaving workers without their node: {retreatStatus.text}");
         s_desktop.Close(window);
 
         SaveSlot.Current.Scholarship = 100000;
@@ -821,43 +1017,26 @@ public static class WindowPlayCheck
         foreach (bool isOn in new[] { false, true })
         {
             Click(Switch(scouts).targetGraphic);
-            Require(Switch(scouts).isOn == isOn && Automation.IsOn(scouts) == isOn && Stored(scouts) == isOn, $"a click has not switched the scouts to {isOn}");
+            Require(Switch(scouts).isOn == isOn && Automation.IsOn(scouts) == isOn && Saved(scouts) == isOn, $"a click has not switched the scouts to {isOn}");
         }
 
         foreach (UpgradeType type in Automation.Switches) Learn(type);
         yield return new WaitForSecondsRealtime(0.4f);
         foreach (UpgradeType type in Automation.Switches)
-            Require(Switch(type).interactable && Switch(type).isOn == (type != UpgradeType.AutoBoss), $"{type} after the whole branch: {Switch(type).interactable}, {Switch(type).isOn}");
+            Require(Switch(type).interactable && Switch(type).isOn, $"{type} after the whole branch: {Switch(type).interactable}, {Switch(type).isOn}");
         int workers = Automation.UnitsOf(UpgradeType.AutoGather).Count();
         Require(workers > 0 && Status(UpgradeType.AutoGather).text == Loc.F("ждут: {0}", workers), $"{workers} waiting workers are told as: {Status(UpgradeType.AutoGather).text}");
         Automation.UnitsOf(UpgradeType.AutoGather).First().GetComponent<CharacterProvider>().TakeControl();
         yield return new WaitForSecondsRealtime(0.4f);
         Require(Status(UpgradeType.AutoGather).text.StartsWith(Loc.F("под управлением: {0}", 1)), $"a worker under direct control is told as: {Status(UpgradeType.AutoGather).text}");
         CameraManager.Instance.ToggleMode();
-        Automation.Set(UpgradeType.AutoBoss, true);
-        yield return new WaitForSecondsRealtime(0.4f);
-        Require(Switch(UpgradeType.AutoBoss).isOn, "the window does not show a switch turned on elsewhere");
-        Automation.Set(UpgradeType.AutoBoss, false);
 
-        // AUT-19: nobody goes to the boss without the fighters. AUT-21: the switch of the workers has no node of its own.
-        Automation.Set(UpgradeType.AutoFight, false);
-        yield return new WaitForSecondsRealtime(0.4f);
-        Require(!Switch(UpgradeType.AutoBoss).interactable && Status(UpgradeType.AutoBoss).text == Loc.T("сначала включите «Воины бьют сами»"), $"the boss without the fighters: {Status(UpgradeType.AutoBoss).text}");
-        Require(retreat.interactable && !retreat.isOn && retreatStatus.text == Loc.T("дерутся одни: «Воины бьют сами» снята"), $"the workers without the fighters: {retreatStatus.text}");
-        Automation.Set(UpgradeType.AutoFight, true);
-        Automation.Set(UpgradeType.AutoGather, false);
-        yield return new WaitForSecondsRealtime(0.4f);
-        Require(!retreat.interactable && retreatStatus.text == Loc.T("сначала включите «Рабочие собирают сами»"), $"the leaving workers without the gathering: {retreatStatus.text}");
-        Automation.Set(UpgradeType.AutoGather, true);
-        yield return new WaitForSecondsRealtime(0.4f);
-        foreach (bool isOn in new[] { true, false })
+        // The window shows a switch turned elsewhere.
+        foreach (bool isOn in new[] { false, true })
         {
-            Click(retreat.targetGraphic);
+            Automation.Set(UpgradeType.AutoFight, isOn);
             yield return new WaitForSecondsRealtime(0.4f);
-            SaveSlot.Flush();
-            bool stored = JsonUtility.FromJson<SaveSlot>(File.ReadAllText(Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json"))).WorkersRetreat;
-            Require(retreat.isOn == isOn && TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees == isOn && stored == isOn && retreatStatus.text == Loc.T(isOn ? "увидев врага, идут на базу" : "дерутся, воины идут на подмогу"),
-                $"a click has not switched the leaving workers to {isOn}: {retreatStatus.text}");
+            Require(Switch(UpgradeType.AutoFight).isOn == isOn, $"the window does not show a switch turned {(isOn ? "on" : "off")} elsewhere");
         }
 
         // Texts in the smallest window, with a long but ordinary mix of what the units do.
@@ -871,7 +1050,6 @@ public static class WindowPlayCheck
             view.enabled = false;
             foreach (UpgradeType type in Automation.Switches)
                 Status(type).text = string.Join(", ", Loc.F("разведывают: {0}", 12), Loc.F("возвращаются: {0}", 12), Loc.F("под управлением: {0}", 1), Loc.F("ждут: {0}", 12));
-            retreatStatus.text = new[] { Loc.T("дерутся одни: «Воины бьют сами» снята"), Loc.T("сначала включите «Рабочие собирают сами»") }.OrderBy(text => retreatStatus.GetPreferredValues(text).x).Last();
             Render();
             foreach (TMP_Text text in window.GetComponentsInChildren<TMP_Text>())
             {

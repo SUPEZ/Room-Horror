@@ -52861,7 +52861,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u2212"
+  m_text: "\u2013"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
   m_sharedMaterial: {fileID: -3301460307652650979, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}

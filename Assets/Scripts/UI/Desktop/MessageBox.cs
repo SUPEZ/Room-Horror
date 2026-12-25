@@ -90,6 +90,7 @@ public sealed class MessageBox : MonoBehaviour
         if (!IsOpen) return;
 
         Message message = Current;
+        Sound.Play(message.Kind == Kind.Error ? SoundId.UiError : SoundId.UiMessage);
         bool question = message.Kind == Kind.Question, typing = message.Input != null;
         _title.text = message.Title;
         _text.text = message.Text;

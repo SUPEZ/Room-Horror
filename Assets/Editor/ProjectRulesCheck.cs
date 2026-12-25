@@ -16,6 +16,7 @@ public static class ProjectRulesCheck
     private const string NormalMap = "_NormalMap";
     private const string Table = "Assets/Scripts/Settings/Loc.English.cs";
     private const string DesktopPrefab = "Assets/Prefabs/UI/Desktop.prefab";
+    private const string Sounds = "Assets/ScriptableObjects/Resources/SoundTable.asset";
 
     [MenuItem("Tools/Room Horror/Check Project Rules")]
     public static void Run()
@@ -29,6 +30,7 @@ public static class ProjectRulesCheck
         CheckSpriteShader(problems);
         CheckGloss(problems);
         CheckUpgrades(problems);
+        CheckSounds(problems);
 
         foreach (string warning in warnings) Debug.LogWarning($"[ProjectRulesCheck] {warning}");
         foreach (string problem in problems.Distinct()) Debug.LogError($"[ProjectRulesCheck] {problem}");
@@ -451,6 +453,45 @@ public static class ProjectRulesCheck
         var learnt = new HashSet<UpgradeType>();
         while (nodes.Count(node => node.After.All(learnt.Contains) && learnt.Add(node.Type)) > 0) { }
         foreach (UpgradeTree.Node node in nodes.Where(node => !learnt.Contains(node.Type))) problems.Add($"{path}, {node.Type}: cannot be reached from the centre");
+    }
+
+    /// <summary>docs-roomhorror/specs/audio.md (SND-1, SND-5, «Импорт»): every event sounds, every file is heard and stays as it was made.</summary>
+    private static void CheckSounds(List<string> problems)
+    {
+        SoundTable.Row[] rows = AssetDatabase.LoadAssetAtPath<SoundTable>(Sounds).Rows;
+        foreach (SoundId id in Enum.GetValues(typeof(SoundId)))
+            if (rows.Count(row => row.Id == id) != 1) problems.Add($"{Sounds}: {id} must have one row, found {rows.Count(row => row.Id == id)}");
+
+        var used = new HashSet<string>();
+        foreach (SoundTable.Row row in rows)
+        {
+            if (row.Clips.Length == 0 || row.Clips.Any(clip => !clip)) problems.Add($"{Sounds}, {row.Id}: has no clips or an empty one");
+            // A sound with a place in the world is panned, a stereo file would fight that.
+            int channels = row.Range > 0f ? 1 : 2;
+            foreach (AudioClip clip in row.Clips.Where(clip => clip))
+            {
+                used.Add(AssetDatabase.GetAssetPath(clip));
+                if (clip.channels != channels) problems.Add($"{Sounds}, {row.Id}: {clip.name} has {clip.channels} channels, a row with Range {row.Range} needs {channels}");
+            }
+        }
+
+        foreach (string path in Files("Assets/Audio", "*.wav"))
+        {
+            if (!used.Contains(path)) problems.Add($"{path}: no row of {Sounds} plays it");
+
+            byte[] file = File.ReadAllBytes(path);
+            int at = 12; // the chunks after RIFF and WAVE
+            while (at + 8 <= file.Length && Encoding.ASCII.GetString(file, at, 4) != "fmt ") at += 8 + BitConverter.ToInt32(file, at + 4) + (file[at + 4] & 1);
+            if (at + 24 > file.Length) problems.Add($"{path}: is not a WAV file");
+            else if (BitConverter.ToInt32(file, at + 12) != 22050 || BitConverter.ToInt16(file, at + 22) != 8)
+                problems.Add($"{path}: is {BitConverter.ToInt32(file, at + 12)} Hz and {BitConverter.ToInt16(file, at + 22)} bit instead of 22050 and 8");
+
+            var importer = (AudioImporter)AssetImporter.GetAtPath(path);
+            AudioImporterSampleSettings settings = importer.ContainsSampleSettingsOverride("Standalone") ? importer.GetOverrideSampleSettings("Standalone") : importer.defaultSampleSettings;
+            if (settings.compressionFormat != AudioCompressionFormat.PCM || settings.loadType != AudioClipLoadType.DecompressOnLoad
+                || !settings.preloadAudioData || settings.sampleRateSetting != AudioSampleRateSetting.PreserveSampleRate)
+                problems.Add($"{path}: imported as {settings.compressionFormat}, {settings.loadType}, preload {settings.preloadAudioData}, {settings.sampleRateSetting}: reimport it, Assets/Editor/SoundImport.cs sets the right ones");
+        }
     }
 
     private static void RequireNormalMap(Sprite sprite, string place, List<string> problems)

@@ -174,7 +174,7 @@ public static class SquadOrderPlayCheck
 
         var scientist = Of(CharacterRoleType.Scientist);
         yield return Accepted(scientist, "Идти к ближайшей находке");
-        yield return Until(() => DungeonMaster.IsKnown(MachineType.Press), 60f, () => "the scientist does not reach the blueprint: " + Describe(scientist));
+        yield return Until(() => DungeonMaster.IsKnown(MachineType.ScholarTable), 60f, () => "the scientist does not reach the blueprint: " + Describe(scientist));
         CloseMessages();
 
         // The right click on a resource: the same method the click calls.
@@ -593,10 +593,12 @@ public static class SquadOrderPlayCheck
         workerHealth.SetHealth(workerHealth.MaximumHealth * 0.5f);
         var healthBar = workerCard.GetComponentInChildren<MMProgressBar>(true);
         float healthDeadline = Time.realtimeSinceStartup + 2f;
-        while (Mathf.Abs(healthBar.BarProgress - 0.5f) >= 0.01f && Time.realtimeSinceStartup < healthDeadline)
+        // Not a half all the time: the base heals the wounded.
+        bool Follows() => Mathf.Abs(healthBar.BarProgress - workerHealth.CurrentHealth / workerHealth.MaximumHealth) < 0.01f;
+        while (!Follows() && Time.realtimeSinceStartup < healthDeadline)
             yield return null;
-        Require(Mathf.Abs(healthBar.BarProgress - 0.5f) < 0.01f,
-            "Hero card must react to general health changes");
+        Require(Follows() && healthBar.BarProgress < 0.7f,
+            $"Hero card must react to general health changes: the bar shows {healthBar.BarProgress:0.00}, the health is {workerHealth.CurrentHealth} of {workerHealth.MaximumHealth}");
 
         selector.SendMessage("AddToSelection", partner);
         yield return null;

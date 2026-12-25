@@ -71,6 +71,7 @@ public class RoundFind : MonoBehaviour
         if (IsGuarded != null && IsGuarded()) return false;
 
         IsTaken = true; // before everything else: learning a blueprint already saves the round
+        Sound.Play(SoundId.FindTaken); // before the scholarship and the message: they must yield to it
         Upgrades.Current.StudyFind();
         switch (_kind)
         {

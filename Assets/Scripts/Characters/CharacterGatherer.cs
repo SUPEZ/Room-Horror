@@ -332,6 +332,7 @@ public class CharacterGatherer : MonoBehaviour
             return;
         }
 
+        Sound.Play(SoundId.GatherCycle, transform.position);
         SetCargo(resourceNode.Type, carried + gatheredAmount);
         if (!IsFull && resourceNode.CanBeGathered)
         {

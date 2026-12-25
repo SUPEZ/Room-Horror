@@ -12,7 +12,9 @@ public enum TribeWork
     // Warriors and guards
     ExceptBoss, WithBoss,
     // Scientists
-    Wait, AtTable, Explore
+    /// <summary>Only in slots of the first day of the groups. It was given to everybody, nobody had chosen it. No choice any more: SaveSlot reads it as the first one.</summary>
+    FirstWait,
+    AtTable, Explore, Wait
 }
 
 /// <summary>A part of one role with a work of its own.</summary>
@@ -34,7 +36,7 @@ public static class TribeBehavior
     private static readonly TribeWork[] Nothing = { TribeWork.OfRole };
     private static readonly TribeWork[] OfWorkers = { TribeWork.AnyResource, TribeWork.Cardboard, TribeWork.Iron, TribeWork.Circuits };
     private static readonly TribeWork[] OfFighters = { TribeWork.ExceptBoss, TribeWork.WithBoss };
-    private static readonly TribeWork[] OfScientists = { TribeWork.Wait, TribeWork.AtTable, TribeWork.Explore };
+    private static readonly TribeWork[] OfScientists = { TribeWork.AtTable, TribeWork.Explore, TribeWork.Wait };
 
     public static bool IsFighter(CharacterRoleType role) => role == CharacterRoleType.Warrior || role == CharacterRoleType.Guard;
 
