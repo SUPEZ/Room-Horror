@@ -401,6 +401,18 @@ public static class ProjectRulesCheck
             float green = plain.Sum(pixel => (float)pixel.g), greenOfRed = red.Sum(pixel => (float)pixel.g);
             if (!(difference < green * 0.02f)) problems.Add($"{LitShader} loses SpriteRenderer.flipX, a mirrored sprite differs from the mirror by {difference / green:P0}: multiply the vertices and the normal by unity_SpriteProps.xy");
             if (!(greenOfRed < green * 0.7f)) problems.Add($"{LitShader} loses SpriteRenderer.color, a red sprite keeps {greenOfRed / green:P0} of its green: multiply the colour by unity_SpriteColor");
+
+            // A see-through sprite one pixel further is the same picture one pixel further.
+            var hidden = new Color(1f, 1f, 1f, 0.48f);
+            Color32[] here = Draw(false, hidden, -60f);
+            foreach (var (step, shift) in new[] { (Vector3.right, 1), (Vector3.up, size) })
+            {
+                sprite.transform.position = step * (2f * preview.camera.orthographicSize / size);
+                Color32[] further = Draw(false, hidden, -60f);
+                float changed = 0f;
+                for (int i = shift; i < here.Length; i++) changed += Mathf.Abs(further[i].g - here[i - shift].g);
+                if (!(changed < green * 0.1f)) problems.Add($"{LitShader} keeps the grid of a see-through sprite on the screen, the picture of a moved one differs by {changed / green:P0}: a walking hidden scout blinks. Start the grid at the pivot of the sprite");
+            }
         }
         finally
         {
