@@ -35,7 +35,7 @@ EditorBuildSettings:
   - enabled: 0
     path: Assets/TBSFramework/Examples/TilemapExample/Scenes/TilemapExample-multi.unity
     guid: 8c90466e66c43824fb1d4daf0d5cae22
-  - enabled: 1
+  - enabled: 0
     path: Assets/TBSFramework/Examples/LegacyDemos/Example4/Scenes/Example4-multi.unity
     guid: 0ab4c93f1ec759043b34ba5ff206b479
   m_configObjects: {}
