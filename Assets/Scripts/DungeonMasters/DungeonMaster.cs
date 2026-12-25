@@ -18,8 +18,10 @@ public enum MachineType
     Laminator = 2,
     /// <summary>Brings resources closer: workers gather faster. Taught by the upgrade tree.</summary>
     Conveyor = 3,
-    /// <summary>Discoveries give more scholarship. Taught by the upgrade tree.</summary>
-    Microscope = 4
+    /// <summary>Scientists give more scholarship. Taught by the upgrade tree.</summary>
+    Microscope = 4,
+    /// <summary>A scientist works at it. There can be many of them and they have no levels: only the blueprint and the price are here, the rest is in ScholarTables.</summary>
+    ScholarTable = 5
 }
 
 /// <summary>
@@ -41,6 +43,9 @@ public class DungeonMaster : MonoBehaviour
 
     /// <summary>Tribesmen are made of it.</summary>
     public const ResourceType Currency = ResourceType.Wood;
+
+    /// <summary>Machines whose blueprints lie in rounds, in the order they are found. The others are taught by the upgrade tree.</summary>
+    private static readonly MachineType[] Blueprints = { MachineType.ScholarTable, MachineType.Press, MachineType.Grinder, MachineType.Laminator };
 
     [Header("Picture")]
     [SerializeField, Tooltip("The 2D sprite, it stays at the edge of the footprint that is nearest to the camera")] private Transform _picture;
@@ -175,21 +180,21 @@ public class DungeonMaster : MonoBehaviour
         _ => null
     };
 
-    public static bool HasBlueprint(MachineType machine) => TaughtBy(machine) == null;
+    public static bool HasBlueprint(MachineType machine) => Blueprints.Contains(machine);
 
-    public static int BlueprintCount => Enum.GetValues(typeof(MachineType)).Cast<MachineType>().Count(HasBlueprint);
+    public static int BlueprintCount => Blueprints.Length;
 
     /// <summary>Its blueprint was found or its upgrade is learnt. Unknown machines are not shown to the player.</summary>
     public static bool IsKnown(MachineType machine) => MachineLevel(machine) > 0
         || (TaughtBy(machine) is UpgradeType upgrade ? Upgrades.Has(upgrade) : SaveSlot.Current.Blueprints.Contains(machine));
 
-    /// <summary>Unknown machines in the order their blueprints are found.</summary>
+    /// <summary>The machine whose blueprint is found next.</summary>
     public MachineType? NextUnknown
     {
         get
         {
-            for (int i = 0; i < _machines.Length; i++)
-                if (HasBlueprint((MachineType)i) && !IsKnown((MachineType)i)) return (MachineType)i;
+            foreach (MachineType machine in Blueprints)
+                if (!IsKnown(machine)) return machine;
             return null;
         }
     }
@@ -237,7 +242,7 @@ public class DungeonMaster : MonoBehaviour
     }
 
     /// <summary>Lets the player choose the place, the click pays.</summary>
-    public BuilderMode.Plan PlanOf(MachineType type) => new BuilderMode.Plan
+    public BuilderMode.Plan PlanOf(MachineType type) => type == MachineType.ScholarTable ? ScholarTables.Current.Plan : new BuilderMode.Plan
     {
         Title = _machines[(int)type].Title, Prefab = _machinePrefab, Sprite = _machines[(int)type].Sprite, Build = cell => TryBuildMachine(type, cell)
     };

@@ -26,6 +26,13 @@ public sealed class SaveSlot
         public Vector2Int Cell;
     }
 
+    [Serializable]
+    public struct StoredTable
+    {
+        public Vector2Int Cell;
+        public bool IsBig;
+    }
+
     /// <summary>A round the player has left in the middle: enough to build it again and to put everything where it was.</summary>
     [Serializable]
     public sealed class StoredRound
@@ -82,17 +89,23 @@ public sealed class SaveSlot
     /// <summary>Machines whose blueprints were found. A machine that is already built is known without it.</summary>
     public List<MachineType> Blueprints = new List<MachineType>();
     public List<StoredDecor> Decor = new List<StoredDecor>();
+    /// <summary>Tables of the scientists.</summary>
+    public List<StoredTable> Tables = new List<StoredTable>();
     /// <summary>All that scientists have gathered, levels and points are counted from it.</summary>
     public int Scholarship;
     /// <summary>Names of learnt UpgradeType: a node this version does not know stays in the list and does nothing.</summary>
     public List<string> Upgrades = new List<string>();
     /// <summary>Names of the UpgradeType whose switch of Automation is on. Empty in older slots: nothing works by itself.</summary>
     public List<string> Automation = new List<string>();
-    /// <summary>The switch of Automation that sends workers home when they see an enemy.</summary>
+    /// <summary>Only in slots from the time before the groups, TribeBehavior gives it to the workers.</summary>
     public bool WorkersRetreat;
+    /// <summary>Groups of TribeBehavior, the first one of a role takes its new tribesmen. Empty in older slots.</summary>
+    public List<TribeGroup> Groups = new List<TribeGroup>();
     public List<CharacterRoleType> Squad = new List<CharacterRoleType>();
     /// <summary>Names given by the player, in the order of Squad. Empty means the title of the role.</summary>
     public List<string> Names = new List<string>();
+    /// <summary>Numbers of the groups in Groups, in the order of Squad.</summary>
+    public List<int> SquadGroups = new List<int>();
     public StoredRound Round = new StoredRound();
 
     private static SaveSlot _current;

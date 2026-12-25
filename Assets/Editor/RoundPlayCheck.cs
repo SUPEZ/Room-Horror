@@ -1010,7 +1010,7 @@ public static class RoundPlayCheck
         Require(DungeonMaster.Current.GetMachine(MachineType.Press) && DungeonMaster.IsKnown(MachineType.Grinder), "Known records beside unknown ones were not read");
         Require(Upgrades.Has(UpgradeType.DenseCardboard) && Upgrades.Current.Points == 0 && SaveSlot.Current.Upgrades.Contains("Чужой"), "An unknown upgrade has spoiled the learnt ones or was lost");
         Require(warnings.Count == 1, $"{warnings.Count} warnings about unknown records instead of one");
-        Require(Automation.Switches.All(Upgrades.Has) && SwitchedOn == "" && !Automation.WorkersRetreat, $"A slot without the list of switches must have all of them off: {SwitchedOn}");
+        Require(Automation.Switches.All(Upgrades.Has) && SwitchedOn == "" && !TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees, $"A slot without the list of switches must have all of them off: {SwitchedOn}");
     }
 
     /// <summary>Without a worker and without cardboard for one a new worker is free.</summary>
@@ -1078,12 +1078,12 @@ public static class RoundPlayCheck
     {
         string on = SwitchedOn;
         int souls = Souls;
-        bool retreat = Automation.WorkersRetreat;
+        bool retreat = TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees;
         RoundManager.Instance.SaveProgress();
         yield return SwitchesInFile();
         SaveSlot.Open(CheckSlot, false);
         yield return ReloadScene(state);
-        Require(SwitchedOn == on && Souls == souls && Automation.WorkersRetreat == retreat, $"There were '{on}' and {souls} souls, after loading '{SwitchedOn}' and {Souls}");
+        Require(SwitchedOn == on && Souls == souls && TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees == retreat, $"There were '{on}' and {souls} souls, after loading '{SwitchedOn}' and {Souls}");
         Require(SlotSummary.Text(SaveSlot.Current, null).Contains($"{Loc.T("Души")} {souls}"), "The summary of the slot does not tell about the souls: " + SlotSummary.Text(SaveSlot.Current, null));
     }
 
@@ -1410,7 +1410,7 @@ public static class RoundPlayCheck
         }
         IEnumerator GoToWork() => Until(() => workers.All(worker => worker.IsAutomatic && worker.Current == SquadOrderRunner.Order.Gather), Thinks, () => "the workers do not go to work: " + Describe(Tribe));
 
-        Require(!Automation.WorkersRetreat, "The workers must stay until the player lets them leave");
+        Require(!TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees, "The workers must stay until the player lets them leave");
         for (int i = 0; i < fighters.Length; i++) Put(fighters[i], Generator.CellToWorld(new Vector2Int(-2, i)));
         for (int i = 0; i < workers.Length; i++) Put(workers[i], Home + Vector3.forward * i);
         Automation.Set(UpgradeType.AutoGather, true);
@@ -1436,9 +1436,9 @@ public static class RoundPlayCheck
         Heal();
         SquadOrderRunner[] fighting = workers.Where(worker => worker.Current == SquadOrderRunner.Order.Attack && worker.IsAutomatic).ToArray();
         Require(fighting.Length > 0, "No worker fights any more: " + Describe(Tribe));
-        Automation.WorkersRetreat = true;
-        Require(Automation.WorkersRetreat && fighting.All(worker => worker.Current == SquadOrderRunner.Order.Return), "The workers do not leave the fight: " + Describe(Tribe));
-        yield return InFile(slot => slot.WorkersRetreat, "The leaving workers are not in the slot file");
+        TribeBehavior.SetFlees(TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0], true);
+        Require(TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees && fighting.All(worker => worker.Current == SquadOrderRunner.Order.Return), "The workers do not leave the fight: " + Describe(Tribe));
+        yield return InFile(slot => slot.Groups.Any(group => group.Role == CharacterRoleType.Worker && group.Flees), "The leaving workers are not in the slot file");
         nearer.gameObject.SetActive(false);
         yield return ComeHome("Workers who have left", workers);
         yield return StayIdle("The way to the resources goes past an enemy", workers);

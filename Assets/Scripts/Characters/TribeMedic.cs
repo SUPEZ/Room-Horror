@@ -32,7 +32,7 @@ public sealed class TribeMedic : MonoBehaviour
         return nearest && GetComponent<SquadOrderRunner>().TryMove(nearest.transform.position);
     }
 
-    private static bool IsWounded(CharacterRoleProfile unit)
+    public static bool IsWounded(CharacterRoleProfile unit)
     {
         Health health = unit.Character.CharacterHealth;
         return health.CurrentHealth > 0f && health.CurrentHealth < health.MaximumHealth;

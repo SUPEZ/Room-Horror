@@ -17,6 +17,8 @@ public class CharacterRoleProfile : MonoBehaviour
     public CharacterRoleType Role => _role;
     /// <summary>Name given by the player, may be empty.</summary>
     public string CustomName { get; set; }
+    /// <summary>Set by TribeBehavior, null means the first group of its role.</summary>
+    public TribeGroup Group { get; set; }
     public string DisplayName => string.IsNullOrEmpty(CustomName) ? Loc.T(CharacterSpawner.Instance.GetRole(_role).Title) : CustomName;
     public Sprite Portrait => _portrait;
     public Character Character => _character;

@@ -856,7 +856,7 @@ public static class WindowPlayCheck
             yield return new WaitForSecondsRealtime(0.4f);
             SaveSlot.Flush();
             bool stored = JsonUtility.FromJson<SaveSlot>(File.ReadAllText(Path.Combine(Application.persistentDataPath, $"slot{CheckSlot + 1}.json"))).WorkersRetreat;
-            Require(retreat.isOn == isOn && Automation.WorkersRetreat == isOn && stored == isOn && retreatStatus.text == Loc.T(isOn ? "увидев врага, идут на базу" : "дерутся, воины идут на подмогу"),
+            Require(retreat.isOn == isOn && TribeBehavior.GroupsOf(CharacterRoleType.Worker)[0].Flees == isOn && stored == isOn && retreatStatus.text == Loc.T(isOn ? "увидев врага, идут на базу" : "дерутся, воины идут на подмогу"),
                 $"a click has not switched the leaving workers to {isOn}: {retreatStatus.text}");
         }
 

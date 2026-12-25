@@ -53,6 +53,9 @@ MonoBehaviour:
   - {fileID: 21300000, guid: 1e41a89aa1330884fa93e4efd775880b, type: 3}
   - {fileID: 21300000, guid: e37f665dc1a461c46a6bb9c2812f1a1f, type: 3}
   - {fileID: 21300000, guid: 5d345562cece54f4e89fcf070515c323, type: 3}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 21300000, guid: dbc7c1674e2a069a7fb728d86df072a0, type: 3}
 --- !u!65 &8192863007017366067
 BoxCollider:
   m_ObjectHideFlags: 0

@@ -128,7 +128,7 @@ public sealed class UnitMenu : MonoBehaviour
         {
             case CharacterRoleType.Warrior: return "бьёт больнее всех, первым лезет в драку и стережёт остальных.";
             case CharacterRoleType.Scout: return "бегает быстрее всех, видит дальше всех и разгоняет туман.";
-            case CharacterRoleType.Scientist: return "растит учёность за открытия и ищет чертежи, а пока он жив, станки дешевле.";
+            case CharacterRoleType.Scientist: return "растит учёность у стола или в подземелье, работу ему даёт вкладка «Поведение». Пока он жив, станки дешевле.";
             case CharacterRoleType.Guard: return "вдвое крепче других, но медленный: идёт вперёд и держит удар.";
             case CharacterRoleType.Medic: return "заклеивает раны всех соплеменников рядом, прямо в коне.";
             default: return "ищет в подземелье ресурсы, добывает их и носит данж-мастеру.";
@@ -143,7 +143,8 @@ public sealed class UnitMenu : MonoBehaviour
     {
         var builder = CameraManager.Instance.GetComponent<BuilderMode>();
         var move = new Item(Loc.T("Переставить"), () => builder.Move(building));
-        if (building.Machine is MachineType machine) _menu.Show(Loc.T(building.Title), move, Item.Line, Upgrade(machine));
+        if (building.Machine == MachineType.ScholarTable) _menu.Show(Loc.T(building.Title), move);
+        else if (building.Machine is MachineType machine) _menu.Show(Loc.T(building.Title), move, Item.Line, Upgrade(machine));
         else _menu.Show(Loc.T(building.Title), move, Item.Line, new Item(Loc.F("Убрать, вернётся {0}", Decor.Current.RefundOf(building)), () => Decor.Current.Remove(building)));
     }
 

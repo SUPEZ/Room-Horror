@@ -42,6 +42,7 @@ public static class SlotSummary
                 if (DungeonMaster.HasBlueprint((MachineType)i) && (level > 0 || slot.Blueprints.Contains((MachineType)i))) found++;
             }
 
+            foreach (var tables in slot.Tables.GroupBy(table => table.IsBig).OrderBy(group => group.Key)) built.Add($"{Loc.T(ScholarTables.TitleOf(tables.Key))} {tables.Count()}");
             if (built.Count > 0) lines.Add(Loc.F("Станки: {0}", string.Join(", ", built)));
             if (found > 0) lines.Add(Loc.F("Чертежи: найдено {0} из {1}", found, DungeonMaster.BlueprintCount));
         }

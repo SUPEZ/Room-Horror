@@ -39,6 +39,7 @@ public class RoundManager : MMSingleton<RoundManager>
     [SerializeField] private CharacterSpawner _spawner;
     [SerializeField] private GameObject _enemyPrefab;
     [SerializeField] private GameObject _bossPrefab;
+    [SerializeField, Min(0f), Tooltip("A wounded tribesman at the base gets so much every second, a medic heals on top of it")] private float _healingAtBase = 1f;
 
     // The slot this scene was restored from. Null until the saved tribe has appeared: an empty scene must not replace it.
     private SaveSlot _slot;
@@ -61,11 +62,20 @@ public class RoundManager : MMSingleton<RoundManager>
     /// <summary>Null without a round and in a loaded round whose boss is already dead.</summary>
     public Health Boss { get; private set; }
     public bool BossIsDead { get; private set; }
-    /// <summary>Living enemies of the round, the boss too.</summary>
-    public int EnemiesLeft => _enemies.Count(enemy => enemy && enemy.CurrentHealth > 0);
+    /// <summary>Living enemies of the round, the boss too. Those asleep in the fog are not active.</summary>
+    public IEnumerable<Health> Enemies => _enemies.Where(enemy => enemy && enemy.CurrentHealth > 0);
+    public int EnemiesLeft => Enemies.Count();
     public int TribeAtBase => Tribe.Count(IsAtBase);
 
     private static List<CharacterRoleProfile> Tribe => CharacterTaskManager.Instance.RegisteredCharacters;
+
+    private void Start() => InvokeRepeating(nameof(HealAtBase), 1f, 1f);
+
+    private void HealAtBase()
+    {
+        foreach (CharacterRoleProfile unit in Tribe)
+            if (TribeMedic.IsWounded(unit) && IsAtBase(unit)) unit.Character.CharacterHealth.ReceiveHealth(_healingAtBase, gameObject);
+    }
 
     // ===== Difficulty: the distance decides everything =====
 
@@ -112,7 +122,11 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         if (State != RoundState.Running && State != RoundState.Returning) return;
 
-        foreach (CharacterRoleProfile unit in Tribe) unit.GetComponent<SquadOrderRunner>().TryReturn();
+        foreach (CharacterRoleProfile unit in Tribe)
+        {
+            var runner = unit.GetComponent<SquadOrderRunner>();
+            if (runner.Current != SquadOrderRunner.Order.Work) runner.TryReturn(); // the tables stand at the base
+        }
         SetState(RoundState.Returning);
     }
 
@@ -149,6 +163,7 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         _slot = null; // this scene must not save into the opened slot
         enabled = false; // it lives one more frame and must not take the opened slot for the one it is loading
+        if (Upgrades.Current) Upgrades.Current.CancelInvoke(); // nor give it the scholarship of these scientists
         SaveSlot.Open(index);
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
@@ -164,6 +179,7 @@ public class RoundManager : MMSingleton<RoundManager>
         _slot.Round = inRound && living.Count > 0 ? DescribeRound(living) : new SaveSlot.StoredRound();
         _slot.Squad = living.Select(unit => unit.Role).ToList();
         _slot.Names = living.Select(unit => unit.CustomName ?? "").ToList();
+        _slot.SquadGroups = living.Select(TribeBehavior.NumberOf).ToList();
         _slot.Resources = CollectedResourcesManager.Instance.GetSnapshot().Where(stored => stored.Value > 0)
             .Select(stored => new SaveSlot.StoredResource { Type = stored.Key, Amount = stored.Value }).ToList();
         _slot.Save();
@@ -253,6 +269,10 @@ public class RoundManager : MMSingleton<RoundManager>
                 SetState(RoundState.AtBase);
                 break;
 
+            case RoundState.AtBase:
+                if (Time.unscaledTime >= _nextSave) SaveProgress(); // tables give scholarship without a round too
+                break;
+
             case RoundState.Building:
                 if (_generator.State == StagedDungeonGenerationManager.GenerationState.Completed)
                 {
@@ -308,6 +328,7 @@ public class RoundManager : MMSingleton<RoundManager>
         WarnAboutUnknown(SaveSlot.Current);
         foreach (SaveSlot.StoredResource stored in SaveSlot.Current.Resources) CollectedResourcesManager.Instance.AddResource(stored.Type, stored.Amount);
         DungeonMaster.Current.RestoreMachines();
+        ScholarTables.Current.Restore();
         Decor.Current.Restore();
     }
 
@@ -321,10 +342,12 @@ public class RoundManager : MMSingleton<RoundManager>
             GameObject unit = i < slot.Round.Places.Count ? _spawner.SpawnCharacter(slot.Squad[i], slot.Round.Places[i]) : _spawner.SpawnCharacter(slot.Squad[i]);
             var profile = unit.GetComponent<CharacterRoleProfile>();
             profile.CustomName = i < slot.Names.Count ? slot.Names[i] : "";
+            if (i < slot.SquadGroups.Count) TribeBehavior.Join(profile, slot.SquadGroups[i]);
             if (i < slot.Round.Healths.Count) profile.Character.CharacterHealth.SetHealth(slot.Round.Healths[i]);
             if (i < slot.Round.Cargo.Count && slot.Round.Cargo[i].Amount > 0) profile.Gatherer.SetCargo(slot.Round.Cargo[i].Type, slot.Round.Cargo[i].Amount);
         }
         _slot = slot;
+        _nextSave = Time.unscaledTime + SaveInterval;
 
         // The engine ends the level when a directly controlled unit dies. Here one death is only a loss, the round decides about the end.
         if (LevelManager.HasInstance) LevelManager.Instance.enabled = false;

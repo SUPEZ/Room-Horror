@@ -3,6 +3,9 @@ guid: eb46c5fe9ab57df5e0e173b210ed863a
 TextureImporter:
   internalIDToNameTable:
   - first:
+      213: 138470704
+    second: Magnifier
+  - first:
       213: -898973988
     second: DenseCardboard
   - first:
@@ -809,6 +812,28 @@ TextureImporter:
       indices: 
       edges: []
       weights: []
+    - serializedVersion: 2
+      name: Magnifier
+      rect:
+        serializedVersion: 2
+        x: 183
+        y: 87
+        width: 24
+        height: 24
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 8840e530c6eb8e1a7685fdf55ad94717
+      internalID: 138470704
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
     outline: []
     customData: 
     physicsShape: []
@@ -823,6 +848,7 @@ TextureImporter:
     spriteCustomMetadata:
       entries: []
     nameFileIdTable:
+      Magnifier: 138470704
       BetterGrinder: 1419528241
       BetterLaminator: 899353596
       BetterPress: -154607524

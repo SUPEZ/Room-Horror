@@ -473,6 +473,7 @@ GameObject:
   - component: {fileID: 5514524200328971321}
   - component: {fileID: 5035637354537725010}
   - component: {fileID: 7794342827829313826}
+  - component: {fileID: 5550000000000000003}
   - component: {fileID: 6820961110671948045}
   - component: {fileID: 4408113527760318245}
   m_Layer: 0
@@ -543,6 +544,11 @@ MonoBehaviour:
     PerLevel: 20
     Sprite: {fileID: 21300000, guid: b98aef15d58ca2a706e068641209cfb9, type: 3}
     Place: {x: 0, y: 0, z: 9}
+  - Title: "\u0421\u0442\u043e\u043b \u0443\u0447\u0451\u043d\u043e\u0433\u043e"
+    Effect: "\u0443\u0447\u0451\u043d\u044b\u0439 \u043a\u043e\u043f\u0438\u0442 \u0437\u0430 \u043d\u0438\u043c \u0443\u0447\u0451\u043d\u043e\u0441\u0442\u044c"
+    PerLevel: 0
+    Sprite: {fileID: 21300000, guid: 05f39224260eb14cc6b98396e9886197, type: 3}
+    Place: {x: 0, y: 0, z: 0}
   _machinePrefab: {fileID: 3377374017268352230, guid: 94220c37918e2094184fb109d8019c5e, type: 3}
   _levelPrices:
   - Cardboard: 80
@@ -595,6 +601,20 @@ MonoBehaviour:
     Picture: {fileID: 21300000, guid: faf2ea8ff99d212498089cecd48a6b43, type: 3}
     Prefab: {fileID: 2541245056204406595, guid: 1a79645d1cdb13247a7983e4967928fd, type: 3}
     Cardboard: 25
+--- !u!114 &5550000000000000003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4648696968861795558}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e53d1a791bfe4538a5ee55e4df22df3e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ScholarTables
+  _small: {fileID: 3377374017268352230, guid: 28fce788ea9be5ac4169bc74d0280f34, type: 3}
+  _big: {fileID: 3377374017268352230, guid: 7c2f0b08980b9ff644e91eae31219257, type: 3}
 --- !u!114 &6820961110671948045
 MonoBehaviour:
   m_ObjectHideFlags: 0

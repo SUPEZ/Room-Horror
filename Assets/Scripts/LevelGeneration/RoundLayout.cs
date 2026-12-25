@@ -149,6 +149,10 @@ public sealed class RoundLayout
         return IsDoorway(first, from, to) || IsDoorway(second, to, from);
     }
 
+    /// <summary>A resource that can lie so deep in the round, it may be another one the next time.</summary>
+    public ResourceType ResourceAt(Vector2Int cell) =>
+        ResourceAt(new System.Random(), _roomOf.TryGetValue(cell, out int room) ? Rooms[room].Depth : _depth.TryGetValue(cell, out int depth) ? depth : 0);
+
     private const int NoArea = -3, BaseArea = -2, CorridorArea = -1;
 
     // Area of a cell: the base, the corridor or the index of a room.

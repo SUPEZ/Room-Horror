@@ -25,10 +25,20 @@ public class SquadOrderRunner : MonoBehaviour
     private const int MaxCorners = 64;
     private const float ThinkInterval = 0.4f;
     private const float StallTimeout = 6f;
+    private const float CrowdedRadius = 1.5f; // somebody may already stand at the destination, so near is near enough
     private const float BlockedTime = 0.5f;
     private const float NextNodeRadius = 12f;
+    private const float LookTime = 3f; // of a scientist at a wall
+    private const float WoundedShare = 1f / 3f; // at 150 cells a warrior without upgrades survives two more blows, it needs about that long to break away
 
-    public enum Order { None, Move, Gather, Attack, Return, Explore }
+    public enum Order
+    {
+        None, Move, Gather, Attack, Return, Explore,
+        /// <summary>A scientist at a table.</summary>
+        Work,
+        /// <summary>A scientist looks at the walls of the dungeon.</summary>
+        Inspect
+    }
 
     [SerializeField, Min(1), Tooltip("Damage of one hit, tribesmen get it from their role")] private int _damage = 5;
     [SerializeField, Min(0f), Tooltip("An idle or working unit attacks enemies it sees within this distance")] private float _sightRadius = 8f;
@@ -48,6 +58,7 @@ public class SquadOrderRunner : MonoBehaviour
     private Health _blocker; // the nearest enemy when the unit cannot get to its own one
     private bool _onItsOwn; // the fight was started by the unit itself, not by the player
     private Vector3 _post;
+    private Vector3? _leftPost; // a wounded fighter has left it and comes back to it whole
     private ResourceNode _node;
     private Vector3 _nodePosition;
     private ResourceType _nodeType;
@@ -71,14 +82,35 @@ public class SquadOrderRunner : MonoBehaviour
     /// <summary>Whom it hits: its target, or the one beside it when it cannot get to the target. An ambush can close the corridor, the unit would only stand there and be beaten.</summary>
     public Health Victim => !IsInReach(_enemy) && IsInReach(_blocker) ? _blocker : _enemy;
 
+    /// <summary>The table a scientist works at or walks to, null when it does something else.</summary>
+    public BaseBuilding Table { get; private set; }
+
+    /// <summary>The side of the table, see ScholarTables.PlaceAt.</summary>
+    public int Side { get; private set; }
+
+    /// <summary>A scientist has come to its place at the table or at the wall.</summary>
+    public bool IsInPlace { get; private set; }
+
+    /// <summary>A scientist has looked at its wall long enough. It stays there until it gets the next one: without the order it would not explore for that moment.</summary>
+    public bool HasLooked { get; private set; }
+
     /// <summary>The order came from Automation. Any other order takes the mark away.</summary>
     public bool IsAutomatic { get; set; }
+
+    /// <summary>It carries out no order of the player: it is idle, the automation leads it, it has started the fight itself or goes back to its post after it.</summary>
+    public bool ActsItself => Current == Order.None || IsAutomatic || _onItsOwn;
 
     /// <summary>It was sent to this enemy, it has not started the fight itself.</summary>
     public bool IsSentTo(Health enemy) => Current == Order.Attack && !_onItsOwn && _enemy == enemy;
 
-    /// <summary>A scout on its way into the fog, or home from there with the automation, when the tribe has learnt it: nobody chooses it as a target and it starts no fights.</summary>
-    public bool IsHidden => (Current == Order.Explore || Current == Order.Return && IsAutomatic) && _profile && _profile.Role == CharacterRoleType.Scout && Upgrades.Has(UpgradeType.Stealth);
+    /// <summary>A warrior or a guard from a third of its health until it is whole again: with one border it would leave a medic at once and come back after the next blow.</summary>
+    public bool MustHeal { get; private set; }
+
+    /// <summary>A scout, when the tribe has learnt it.</summary>
+    public bool CanHide => _profile && _profile.Role == CharacterRoleType.Scout && Upgrades.Has(UpgradeType.Stealth);
+
+    /// <summary>On its way into the fog, or home from there with the automation: nobody chooses it as a target and it starts no fights.</summary>
+    public bool IsHidden => (Current == Order.Explore || Current == Order.Return && IsAutomatic) && CanHide;
 
     /// <summary>A unit that has started a fight itself follows its enemy so far from its post.</summary>
     public float ChaseRadius => _sightRadius * 2f;
@@ -246,6 +278,28 @@ public class SquadOrderRunner : MonoBehaviour
         return true;
     }
 
+    /// <summary>A scientist walks to a side of a table and works there until something else is ordered.</summary>
+    public bool TryStudy(BaseBuilding table, int side)
+    {
+        if (!TryStand(Order.Work, ScholarTables.PlaceAt(table, side))) return false;
+        Table = table;
+        Side = side;
+        return true;
+    }
+
+    /// <summary>A scientist walks to a wall and looks at it.</summary>
+    public bool TryInspect(Vector3 place) => TryStand(Order.Inspect, place);
+
+    private bool TryStand(Order order, Vector3 place)
+    {
+        if (!Available) return Reject(order.ToString(), "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (!_profile || !_profile.CanAcceptTask(CharacterTaskType.Research)) return Reject(order.ToString(), "the character role cannot study");
+        if (!Reachable(place, out var destination, out string reason)) return Reject(order.ToString(), reason);
+        Begin(order);
+        WalkTo(destination);
+        return true;
+    }
+
     /// <summary>Walks to the dungeon master, the cargo is unloaded there.</summary>
     public bool TryReturn()
     {
@@ -254,6 +308,25 @@ public class SquadOrderRunner : MonoBehaviour
         Begin(Order.Return);
         WalkTo(destination);
         return true;
+    }
+
+    /// <summary>A wounded fighter goes home by itself.</summary>
+    /// <param name="comesBack">When it is whole, see ComeBack. The automation gives a target instead.</param>
+    public void LeaveWounded(bool comesBack)
+    {
+        Vector3? post = comesBack ? _leftPost ?? _post : (Vector3?)null; // called home twice, it still remembers the first place
+        IsAutomatic = TryReturn();
+        _leftPost = post;
+    }
+
+    /// <summary>Back to the post it has left wounded, if there is one. Any order since then has made it forget the place.</summary>
+    public void ComeBack()
+    {
+        if (!(_leftPost is Vector3 post)) return;
+        _leftPost = null;
+        CancelOrder(); // it may be whole before it has come home
+        _post = post;
+        GoToPost();
     }
 
     public void CancelOrder()
@@ -293,7 +366,11 @@ public class SquadOrderRunner : MonoBehaviour
     {
         Release();
         _onItsOwn = onItsOwn;
-        if (!onItsOwn) _exploring = _prospecting = IsAutomatic = false; // a new order replaces everything
+        if (!onItsOwn) // a new order replaces everything
+        {
+            _exploring = _prospecting = IsAutomatic = false;
+            _leftPost = null;
+        }
         _nextThink = 0f;
         if (_brain)
         {
@@ -311,7 +388,9 @@ public class SquadOrderRunner : MonoBehaviour
         StopPath();
         if (FogOfWar.Current) FogOfWar.Current.ForgetGoal(this);
         _enemy = _blocker = null;
-        _unloading = false;
+        _unloading = IsInPlace = HasLooked = false;
+        Table = null;
+        Side = 0;
     }
 
     private void OnDisable() => CancelOrder();
@@ -323,15 +402,18 @@ public class SquadOrderRunner : MonoBehaviour
         // The weapon is equipped after Awake and serves a directly controlled unit too.
         if (_weapon && _weapon.CurrentWeapon != _tunedWeapon) TuneWeapon();
         SkipPassedWaypoint();
-        // The enemies of an ambush stand shoulder to shoulder and close the corridor: a hidden scout goes through them.
-        _body.excludeLayers = IsHidden ? 1 << HostileLayer : 0;
+        // The enemies of an ambush stand shoulder to shoulder and close the corridor, those who beat a fighter close a ring: a hidden scout and a wounded one the automation leads home go through them.
+        _body.excludeLayers = IsHidden || MustHeal && IsAutomatic && Current == Order.Return ? 1 << HostileLayer : 0;
 
         if (!Available)
         {
             CancelOrder();
             _post = transform.position;
+            _leftPost = null;
             return;
         }
+        MustHeal = _profile && TribeBehavior.IsFighter(_profile.Role)
+            && _character.CharacterHealth.CurrentHealth < _character.CharacterHealth.MaximumHealth * (MustHeal ? 1f : WoundedShare);
 
         switch (Current)
         {
@@ -349,6 +431,10 @@ public class SquadOrderRunner : MonoBehaviour
             case Order.Explore:
                 if (IsHidden || !LookForEnemy()) UpdateExploring();
                 break;
+            case Order.Work:
+            case Order.Inspect:
+                if (!LookForEnemy()) UpdateStanding();
+                break;
             case Order.Attack:
                 UpdateAttack();
                 break;
@@ -360,7 +446,7 @@ public class SquadOrderRunner : MonoBehaviour
     private bool FindFog(out Vector3 destination)
     {
         destination = default;
-        return FogOfWar.Current && FogOfWar.Current.TryGetFrontier(this, out Vector3 place) && Reachable(place, out destination, out _);
+        return FogOfWar.Current && FogOfWar.Current.TryGetFrontier(this, cell => Automation.CanChoose(this, cell), out Vector3 place) && Reachable(place, out destination, out _);
     }
 
     private void UpdateExploring()
@@ -383,6 +469,53 @@ public class SquadOrderRunner : MonoBehaviour
                 Automation.SendHome(this);
             }
         }
+    }
+
+    // ===== Scientists: come to a place and stay there =====
+
+    private void UpdateStanding()
+    {
+        if (Current == Order.Work && Time.time >= _nextThink)
+        {
+            _nextThink = Time.time + ThinkInterval;
+            // The table is a part of a big one now, or something closes this side of it: the automation finds another place.
+            if (!CanStandAtTable(out Vector3 place))
+            {
+                CancelOrder();
+                return;
+            }
+            if (place != _destination) WalkTo(place); // the player has moved the table
+        }
+
+        if (IsInPlace)
+        {
+            if (HasMoved()) WalkTo(_destination); // it was pushed away
+            else if (Current == Order.Inspect && !HasLooked && Time.time >= _nextThink)
+            {
+                HasLooked = true;
+                Upgrades.Current.Search(transform.position);
+            }
+            return;
+        }
+
+        if (KeepWalking()) return;
+        if (DistanceLeft > CrowdedRadius)
+        {
+            CancelOrder(); // stuck on the way
+            return;
+        }
+        StopPath();
+        IsInPlace = true;
+        _progressPosition = transform.position;
+        if (Current == Order.Inspect) _nextThink = Time.time + LookTime;
+    }
+
+    private bool CanStandAtTable(out Vector3 place)
+    {
+        place = default;
+        if (!Table) return false;
+        Vector3 side = ScholarTables.PlaceAt(Table, Side);
+        return Reachable(side, out place, out _) && Vector3.Distance(side, place) <= WaypointRadius;
     }
 
     // ===== Walking =====
@@ -439,6 +572,7 @@ public class SquadOrderRunner : MonoBehaviour
     private void WalkTo(Vector3 destination)
     {
         _destination = destination;
+        IsInPlace = false;
         _progressPosition = transform.position;
         _progressTime = Time.time;
         SetPath();
@@ -452,10 +586,12 @@ public class SquadOrderRunner : MonoBehaviour
         _path.SetNewDestination(_destination);
     }
 
+    private float DistanceLeft => Vector3.ProjectOnPlane(_destination - transform.position, Vector3.up).magnitude;
+
     /// <summary>False when the unit has arrived or cannot get any closer.</summary>
     private bool KeepWalking()
     {
-        float left = Vector3.ProjectOnPlane(_destination - transform.position, Vector3.up).magnitude;
+        float left = DistanceLeft;
         if (left <= _path.DistanceToWaypointThreshold) return false;
 
         if (HasMoved())
@@ -464,8 +600,8 @@ public class SquadOrderRunner : MonoBehaviour
             return true;
         }
 
-        // Somebody may already stand at the destination, or a crowd blocks the doorway for a while.
-        if (Time.time - _progressTime > (left < 1.5f ? 0.5f : StallTimeout)) return false;
+        // A crowd may block the doorway for a while.
+        if (Time.time - _progressTime > (left < CrowdedRadius ? 0.5f : StallTimeout)) return false;
         if (Time.time >= _nextRepath) SetPath();
         return true;
     }
@@ -523,7 +659,7 @@ public class SquadOrderRunner : MonoBehaviour
         foreach (ResourceNode node in FindObjectsByType<ResourceNode>(FindObjectsSortMode.None))
         {
             float distance = (node.transform.position - transform.position).sqrMagnitude;
-            if (distance >= bestDistance || !node.CanBeGathered || !node.HasWorkerCapacity || !Reachable(node.transform.position, out _, out _)) continue;
+            if (distance >= bestDistance || !node.CanBeGathered || !node.HasWorkerCapacity || !Automation.CanChoose(this, node.transform.position)) continue;
             best = node;
             bestDistance = distance;
         }
@@ -593,7 +729,7 @@ public class SquadOrderRunner : MonoBehaviour
         foreach (ResourceNode node in FindObjectsByType<ResourceNode>(FindObjectsSortMode.None))
         {
             float distance = Vector3.Distance(node.transform.position, _nodePosition);
-            if (!node.CanBeGathered || distance > NextNodeRadius || node.Type != _nodeType) continue;
+            if (!node.CanBeGathered || distance > NextNodeRadius || node.Type != _nodeType || !Automation.CanChoose(this, node.transform.position)) continue;
             anythingLeft = true;
             if (!node.HasWorkerCapacity || distance > bestDistance) continue;
             best = node;
@@ -614,7 +750,7 @@ public class SquadOrderRunner : MonoBehaviour
         hit.TargetLayerMask = EnemyMask;
     }
 
-    /// <summary>Starts a fight when an enemy is in sight.</summary>
+    /// <summary>Starts a fight when an enemy is in sight, or runs away from it.</summary>
     private bool LookForEnemy()
     {
         if (Time.time < _nextLook) return false;
@@ -623,7 +759,7 @@ public class SquadOrderRunner : MonoBehaviour
         if (!enemy) return false;
         if (Automation.TryRetreat(this)) return true;
 
-        if (Current == Order.Gather || Current == Order.Explore) _post = transform.position;
+        if (Current != Order.None && !_onItsOwn) _post = transform.position; // it was at work
         Begin(Order.Attack, true);
         _enemy = enemy;
         WalkTo(enemy.transform.position);
@@ -719,7 +855,12 @@ public class SquadOrderRunner : MonoBehaviour
         }
 
         CancelOrder();
-        if (!goBack || Vector3.Distance(_post, transform.position) < 1.5f || !Reachable(_post, out var destination, out _)) return;
+        if (goBack) GoToPost();
+    }
+
+    private void GoToPost()
+    {
+        if (Vector3.Distance(_post, transform.position) < 1.5f || !Reachable(_post, out var destination, out _)) return;
         Begin(Order.Move, true);
         WalkTo(destination);
     }

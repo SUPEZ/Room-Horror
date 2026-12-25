@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using GameResources;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -13,6 +15,7 @@ public class FogOfWar : MonoBehaviour
 {
     private const float OpeningTime = 0.7f;
     private const float CellSize = 3f;
+    private const float ToWall = 0.5f; // from the middle of a cell, the NavMesh ends there
 
     private static readonly int OpenMap = Shader.PropertyToID("_OpenMap");
     private static readonly int OpenArea = Shader.PropertyToID("_OpenArea");
@@ -193,6 +196,20 @@ public class FogOfWar : MonoBehaviour
 
     public bool IsOpen(Vector3 position) => IsOpen(CellOf(position));
 
+    /// <summary>Places in front of the walls of the open part of a round, as near as one can come. The base has none.</summary>
+    public IEnumerable<Vector3> OpenWalls()
+    {
+        foreach (Vector2Int cell in _open)
+        {
+            if (_generator.BaseCells.Contains(cell)) continue;
+            foreach (Vector2Int step in RoundLayout.Directions)
+                if (!_layout.AreLinked(cell, cell + step)) yield return Vector3.MoveTowards(_generator.CellToWorld(cell), _generator.CellToWorld(cell + step), ToWall);
+        }
+    }
+
+    /// <summary>A resource that can lie as deep in the round as this place.</summary>
+    public ResourceType ResourceAt(Vector3 position) => _layout.ResourceAt(CellOf(position));
+
     /// <summary>The thing sleeps until its cell is open.</summary>
     public void Hide(GameObject thing, Vector2Int cell)
     {
@@ -204,8 +221,8 @@ public class FogOfWar : MonoBehaviour
 
     // ===== Scouting =====
 
-    /// <summary>The nearest covered cell one can walk to. Scouts go to different cells while there is a choice.</summary>
-    public bool TryGetFrontier(Component scout, out Vector3 place)
+    /// <summary>The nearest covered cell the scout can go to. Scouts go to different cells while there is a choice.</summary>
+    public bool TryGetFrontier(Component scout, Func<Vector3, bool> canGo, out Vector3 place)
     {
         place = default;
         if (_layout == null) return false;
@@ -222,6 +239,7 @@ public class FogOfWar : MonoBehaviour
             Vector2Int cell = _queue.Dequeue();
             if (!IsOpen(cell))
             {
+                if (!canGo(_generator.CellToWorld(cell))) continue;
                 if (_goals.ContainsValue(cell))
                 {
                     shared ??= cell;

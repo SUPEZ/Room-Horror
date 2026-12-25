@@ -12,7 +12,9 @@ public enum UpgradeType
     // The dungeon, from the next round
     RichVeins, IronVein, ExtraStorage, OldMap, QuietHalls, Captives, RichBoss,
     // Automation
-    AutomationPanel, Stealth, AutoGather, AutoFight, AutoBoss
+    AutomationPanel, Stealth, AutoGather, AutoFight, AutoBoss,
+    // The tribe again
+    Magnifier
 }
 
 /// <summary>What a tribe is made of. Only the cardboard one can be played now.</summary>

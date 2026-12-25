@@ -22,11 +22,14 @@ public sealed class AutomationWindow : MonoBehaviour
 
     private static readonly Color Disabled = new Color32(128, 128, 128, 255);
 
-    // In the order of SquadOrderRunner.Order, the last one is for the units under direct control.
-    private static readonly string[] States = { "ждут: {0}", "идут: {0}", "собирают: {0}", "дерутся: {0}", "возвращаются: {0}", "разведывают: {0}", "под управлением: {0}" };
+    // In the order of SquadOrderRunner.Order, then fighters who wait for their wounds to heal, the last one is for the units under direct control.
+    private static readonly string[] States =
+    {
+        "ждут: {0}", "идут: {0}", "собирают: {0}", "дерутся: {0}", "возвращаются: {0}", "разведывают: {0}", "у стола: {0}", "осматривают стены: {0}",
+        "ранены: {0}", "под управлением: {0}"
+    };
 
     [SerializeField, Tooltip("In the order of Automation.Switches")] private Row[] _rows;
-    [SerializeField, Tooltip("Not an automation of its own: what the workers do when they see an enemy")] private Row _retreat;
 
     private float _nextRefresh;
 
@@ -37,7 +40,6 @@ public sealed class AutomationWindow : MonoBehaviour
             UpgradeType type = Automation.Switches[i];
             _rows[i].Toggle.onValueChanged.AddListener(isOn => Automation.Set(type, isOn));
         }
-        _retreat.Toggle.onValueChanged.AddListener(isOn => Automation.WorkersRetreat = isOn);
     }
 
     private void OnEnable() => _nextRefresh = 0f;
@@ -50,35 +52,34 @@ public sealed class AutomationWindow : MonoBehaviour
         for (int i = 0; i < _rows.Length; i++)
         {
             UpgradeType type = Automation.Switches[i];
-            Show(_rows[i], type, Automation.IsOn(type), type == UpgradeType.AutoBoss && !Automation.IsOn(UpgradeType.AutoFight) ? "сначала включите «Воины бьют сами»" : null, StatusOf);
+            bool isLearnt = Upgrades.Has(type);
+            Row row = _rows[i];
+            row.Toggle.interactable = isLearnt;
+            row.Toggle.SetIsOnWithoutNotify(Automation.IsOn(type));
+            row.Name.color = row.Status.color = isLearnt ? Color.black : Disabled;
+            row.Status.text = isLearnt ? Describe(Automation.UnitsOf(type).ToList()) : Loc.T("изучите в дереве улучшений");
         }
-        Show(_retreat, UpgradeType.AutoGather, Automation.WorkersRetreat, Automation.IsOn(UpgradeType.AutoGather) ? null : "сначала включите «Рабочие собирают сами»", _ => Loc.T(Automation.WorkersRetreat ? "увидев врага, идут на базу"
-            : Automation.IsOn(UpgradeType.AutoFight) ? "дерутся, воины идут на подмогу" : "дерутся одни: «Воины бьют сами» снята"));
     }
 
-    /// <param name="missing">Why the switch does nothing although its node is learnt, null when it works.</param>
-    private static void Show(Row row, UpgradeType type, bool isOn, string missing, Func<UpgradeType, string> status)
-    {
-        if (!Upgrades.Has(type)) missing = "изучите в дереве улучшений";
-        bool works = missing == null;
-        row.Toggle.interactable = works;
-        row.Toggle.SetIsOnWithoutNotify(isOn);
-        row.Name.color = row.Status.color = works ? Color.black : Disabled;
-        row.Status.text = works ? status(type) : Loc.T(missing);
-    }
+    /// <summary>The caption of the switch in this window, in Russian, the key for Loc.</summary>
+    public static string NameOf(UpgradeType type) => type == UpgradeType.AutoGather ? "Рабочие собирают сами"
+        : type == UpgradeType.AutoFight ? "Воины бьют сами" : "Разведчики разведывают сами";
 
-    private static string StatusOf(UpgradeType type)
+    /// <summary>What these units do now.</summary>
+    /// <param name="waiting">Told instead of «ждут» when the reason is known, with {0} for their number.</param>
+    public static string Describe(List<CharacterRoleProfile> units, string waiting = null)
     {
-        List<CharacterRoleProfile> units = Automation.UnitsOf(type).ToList();
         if (units.Count == 0) return Loc.T("таких юнитов нет");
-        if (type == UpgradeType.AutoBoss)
-        {
-            var boss = RoundManager.Instance.Boss;
-            return Loc.F("бьют босса: {0}", boss ? units.Count(unit => unit.GetComponent<SquadOrderRunner>().Target == boss) : 0);
-        }
 
         // Those who wait are told last.
-        return string.Join(", ", units.GroupBy(unit => unit.IsAiControlled ? (int)unit.GetComponent<SquadOrderRunner>().Current : States.Length - 1)
-            .OrderBy(group => group.Key == 0).ThenBy(group => group.Key).Select(group => Loc.F(States[group.Key], group.Count())));
+        return string.Join(", ", units.GroupBy(StateOf)
+            .OrderBy(group => group.Key == 0).ThenBy(group => group.Key).Select(group => Loc.F(group.Key == 0 && waiting != null ? waiting : States[group.Key], group.Count())));
+    }
+
+    private static int StateOf(CharacterRoleProfile unit)
+    {
+        if (!unit.IsAiControlled) return States.Length - 1;
+        var runner = unit.GetComponent<SquadOrderRunner>();
+        return runner.Current == SquadOrderRunner.Order.None && runner.MustHeal ? States.Length - 2 : (int)runner.Current;
     }
 }

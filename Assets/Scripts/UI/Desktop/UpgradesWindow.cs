@@ -134,12 +134,12 @@ public sealed class UpgradesWindow : MonoBehaviour
         if (changed) DrawLinks();
 
         var (level, gained, needed) = upgrades.Progress;
-        int scientists = upgrades.Scientists;
+        int working = Upgrades.AtTables + Upgrades.Explorers;
         _level.text = Loc.F("Учёность: уровень {0}", level);
         float width = ((RectTransform)_bar.parent).rect.width - 4f;
         _bar.sizeDelta = new Vector2(Mathf.Floor(width / BarStep * gained / needed) * BarStep, _bar.sizeDelta.y);
-        _points.text = scientists > 0 ? Loc.F("Очков: {0}, помогает учёных: {1}", upgrades.Points, scientists)
-            : Loc.F("Очков: {0}. Без учёных учёность не растёт", upgrades.Points);
+        _points.text = working > 0 ? Loc.F("Очков: {0}, учёных за работой: {1}", upgrades.Points, working)
+            : Loc.F(CharacterTaskManager.Instance.GetCharactersByRole(CharacterRoleType.Scientist).Count > 0 ? "Очков: {0}. Учёные без дела: «Поведение»" : "Очков: {0}. Без учёных учёность не растёт", upgrades.Points);
 
         bool awake = _tribes.Current == (int)upgrades.Tree.Race;
         _tree.SetActive(awake);
@@ -169,7 +169,7 @@ public sealed class UpgradesWindow : MonoBehaviour
 
         _status.text = state == UpgradeState.Closed
             ? Loc.F("Сначала изучите: {0}", string.Join(", ", Upgrades.Current.Missing(_selected).Select(node => Loc.T(node.Title))))
-            : state == UpgradeState.Available && Upgrades.Current.Points < _selected.Points ? Loc.T("Не хватает очков: их дают учёные за открытия в подземелье")
+            : state == UpgradeState.Available && Upgrades.Current.Points < _selected.Points ? Loc.T("Не хватает очков: их дают учёные, занятые работой")
             : state == UpgradeState.Available ? Loc.T("Не хватает ресурсов")
             : Loc.T("Левая кнопка двигает полотно, колесо меняет масштаб");
     }

@@ -40,8 +40,8 @@ public class BaseBuilding : MonoBehaviour
     {
         Cell = cell;
         transform.position = BaseGrid.ToWorld(cell, _size);
-        _placed?.Invoke(cell);
         StartCoroutine(PushUnitsOut());
+        _placed?.Invoke(cell); // the last: four tables become one, the moved one is switched off then
     }
 
     /// <summary>A unit under a new building would be stuck in its collider.</summary>

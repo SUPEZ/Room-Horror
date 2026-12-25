@@ -5,10 +5,11 @@ using GameResources;
 using MoreMountains.TopDownEngine;
 using UnityEngine;
 using Order = SquadOrderRunner.Order;
+using Random = UnityEngine.Random;
 
 /// <summary>
-/// The tribe works by itself (docs-roomhorror/specs/automation.md). Owns the switches and once a second gives free tribesmen the same
-/// orders the menu of a unit gives, there is no walking or fighting of its own here.
+/// The tribe works by itself (docs-roomhorror/specs/automation.md, behavior.md). Owns the switches and once a second gives free tribesmen
+/// the orders their groups choose, there is no walking or fighting of its own here.
 /// </summary>
 [RequireComponent(typeof(Upgrades))]
 [AddComponentMenu("Room Horror/Automation")]
@@ -16,13 +17,25 @@ public sealed class Automation : MonoBehaviour
 {
     private const float ThinkInterval = 1f; // it searches the scene
     private const float SightMargin = 2f; // a worker stands beside the resource, not in it, and sees a body, not its centre
+    private const float SameWall = 1f; // nearer than this a scientist already stands at it
+    private const int WallTries = 5; // each asks for a way through the dungeon
 
     /// <summary>Every switch is called after the node that gives it. In the order of the window.</summary>
-    public static readonly UpgradeType[] Switches = { UpgradeType.AutomationPanel, UpgradeType.AutoGather, UpgradeType.AutoFight, UpgradeType.AutoBoss };
+    public static readonly UpgradeType[] Switches = { UpgradeType.AutomationPanel, UpgradeType.AutoGather, UpgradeType.AutoFight };
 
-    [SerializeField, Min(0f), Tooltip("Workers are not sent to a resource with a living enemy so close to it, an enemy sees as far")] private float _guardedRadius = 8f;
+    [SerializeField, Min(0f), Tooltip("Nobody is sent to a resource or to a wall with a living enemy so close to it, an enemy sees as far")] private float _guardedRadius = 8f;
+
+    private static Automation _current;
+
+    // What the tribe sees during one thought. The last three are null until somebody needs them.
+    private List<Health> _enemies;
+    private List<Health> _awayFromBoss;
+    private List<ResourceNode> _nodes;
+    private List<Vector3> _walls;
 
     private static List<CharacterRoleProfile> Tribe => CharacterTaskManager.Instance.RegisteredCharacters;
+
+    private void Awake() => _current = this;
 
     private void Start() => InvokeRepeating(nameof(Think), ThinkInterval, ThinkInterval);
 
@@ -38,39 +51,34 @@ public sealed class Automation : MonoBehaviour
         else
         {
             SaveSlot.Current.Automation.Remove(type.ToString());
-            foreach (SquadOrderRunner runner in RunnersOf(type))
-                if (type != UpgradeType.AutoBoss) runner.CancelAutomatic();
-                else if (IsRunning && IsOn(UpgradeType.AutoFight) && FightsAtBossUnasked(runner)) GoHome(runner); // without an order it would start the fight again in the next frame
+            foreach (CharacterRoleProfile unit in UnitsOf(type)) unit.GetComponent<SquadOrderRunner>().CancelAutomatic();
         }
         RoundManager.Instance.SaveProgress();
     }
 
-    /// <summary>Workers the automation leads go home when they see an enemy. Without it they fight and the fighters come to help.</summary>
-    public static bool WorkersRetreat
+    /// <summary>The settings of these units have changed: what they do by themselves ends, an order of the player stays.</summary>
+    public static void Restart(IEnumerable<CharacterRoleProfile> units)
     {
-        get => Upgrades.Has(UpgradeType.AutoGather) && SaveSlot.Current.WorkersRetreat;
-        set
+        foreach (CharacterRoleProfile unit in units)
         {
-            if (!Upgrades.Has(UpgradeType.AutoGather) || WorkersRetreat == value) return;
-            SaveSlot.Current.WorkersRetreat = value;
-            foreach (SquadOrderRunner worker in RunnersOf(UpgradeType.AutoGather))
-                if (worker.Current == Order.Attack) TryRetreat(worker);
-            RoundManager.Instance.SaveProgress();
+            var runner = unit.GetComponent<SquadOrderRunner>();
+            // Without an order it would start the fight again in the next frame.
+            if (!TryTurnBack(runner) && !(runner.Current == Order.Attack && runner.ActsItself && TryRetreat(runner))) runner.CancelAutomatic();
         }
+        _current.Think(); // the new work at once
     }
 
-    /// <summary>Called while a node is being learnt, before the slot is saved. The fight with the boss can cost the whole tribe, only the player turns it on.</summary>
+    /// <summary>Called while a node is being learnt, before the slot is saved.</summary>
     public static void SwitchOnLearnt(UpgradeType type)
     {
-        if (type != UpgradeType.AutoBoss && Switches.Contains(type) && !IsOn(type)) SaveSlot.Current.Automation.Add(type.ToString());
+        if (Switches.Contains(type) && !IsOn(type)) SaveSlot.Current.Automation.Add(type.ToString());
     }
 
     /// <summary>Living tribesmen a switch is about.</summary>
-    public static IEnumerable<CharacterRoleProfile> UnitsOf(UpgradeType type) => Tribe.Where(unit => IsAlive(unit.Character.CharacterHealth) && SwitchOf(unit.Role) == (type == UpgradeType.AutoBoss ? UpgradeType.AutoFight : type));
+    public static IEnumerable<CharacterRoleProfile> UnitsOf(UpgradeType type) => Tribe.Where(unit => IsAlive(unit.Character.CharacterHealth) && SwitchOf(unit.Role) == type);
 
-    private static IEnumerable<SquadOrderRunner> RunnersOf(UpgradeType type) => UnitsOf(type).Select(unit => unit.GetComponent<SquadOrderRunner>());
-
-    private static UpgradeType? SwitchOf(CharacterRoleType role)
+    /// <summary>The switch that lets a role work by itself, null when it needs none.</summary>
+    public static UpgradeType? SwitchOf(CharacterRoleType role)
     {
         switch (role)
         {
@@ -96,110 +104,165 @@ public sealed class Automation : MonoBehaviour
         if (IsRunning && SwitchOf(unit.Role) == UpgradeType.AutomationPanel && IsOn(UpgradeType.AutomationPanel) && !RoundManager.Instance.IsAtBase(unit)) GoHome(scout);
     }
 
-    /// <summary>Called by a unit that has seen an enemy. False when it has to fight: it is no worker of the automation, or it is at home already.</summary>
-    public static bool TryRetreat(SquadOrderRunner worker)
-    {
-        if (!IsRunning || !WorkersRetreat || !IsOn(UpgradeType.AutoGather) || !(worker.IsAutomatic || worker.Current == Order.None)) return false;
-        return worker.TryGetComponent(out CharacterRoleProfile unit) && unit.Role == CharacterRoleType.Worker && !RoundManager.Instance.IsAtBase(unit) && GoHome(worker);
-    }
+    /// <summary>Called by a unit that would start a fight with an enemy it has seen. False when it has to fight: its group does not run away, it is a fighter, or it is at home already.</summary>
+    public static bool TryRetreat(SquadOrderRunner runner) => RunsAway(runner, out CharacterRoleProfile unit) && !RoundManager.Instance.IsAtBase(unit) && GoHome(runner);
 
-    /// <summary>Fighters the automation leads do not start a fight at the boss themselves until the player allows it.</summary>
-    public static bool Avoids(SquadOrderRunner fighter, Health enemy) => fighter.Current != Order.Attack && LeadsToFight(fighter) && IsAtForbiddenBoss(enemy);
+    /// <summary>A place a unit chooses itself: it can walk there. One that runs away from fights does not go where an open enemy sees the way, it would turn back at the same enemy again and again.</summary>
+    public static bool CanChoose(SquadOrderRunner runner, Vector3 place) =>
+        runner.CanReach(place, RunsAway(runner, out _) && !runner.CanHide ? SeenEnemies.ToList() : null, _current._guardedRadius + SightMargin);
 
-    /// <summary>Called by a unit before it hits those who close its way. False when it may: it is no fighter of the automation, they are far from the boss, or the player has sent it.</summary>
-    public static bool TryTurnBack(SquadOrderRunner fighter) => LeadsToFight(fighter) && FightsAtBossUnasked(fighter) && GoHome(fighter);
+    /// <summary>Fighters do not: they fight and leave wounded.</summary>
+    private static bool RunsAway(SquadOrderRunner runner, out CharacterRoleProfile unit) =>
+        runner.TryGetComponent(out unit) && !TribeBehavior.IsFighter(unit.Role) && TribeBehavior.GroupOf(unit).Flees;
 
-    private static bool LeadsToFight(SquadOrderRunner runner) =>
-        IsRunning && IsOn(UpgradeType.AutoFight) && runner.TryGetComponent(out CharacterRoleProfile unit) && SwitchOf(unit.Role) == UpgradeType.AutoFight;
+    /// <summary>Fighters the automation leads do not start a fight at the boss themselves until the player allows it to their group.</summary>
+    public static bool Avoids(SquadOrderRunner fighter, Health enemy) => fighter.Current != Order.Attack && MustAvoidBoss(fighter) && IsAtBoss(enemy);
 
-    /// <summary>Its enemy, or the one it hits on the way there, stands at the boss, and it was not the player who has sent it.</summary>
-    private static bool FightsAtBossUnasked(SquadOrderRunner fighter) =>
-        (IsAtForbiddenBoss(fighter.Target) || IsAtForbiddenBoss(fighter.Victim)) && (fighter.IsAutomatic || !fighter.IsSentTo(fighter.Target));
+    /// <summary>Called by a unit before it hits those who close its way. False when it may: it may fight the boss, they are far from it, or the player has sent it.</summary>
+    public static bool TryTurnBack(SquadOrderRunner fighter) =>
+        MustAvoidBoss(fighter) && fighter.ActsItself && (IsAtBoss(fighter.Target) || IsAtBoss(fighter.Victim)) && GoHome(fighter);
+
+    private static bool MustAvoidBoss(SquadOrderRunner runner) =>
+        runner.TryGetComponent(out CharacterRoleProfile unit) && TribeBehavior.IsFighter(unit.Role) && Leads(unit) && !MayFightBoss(TribeBehavior.GroupOf(unit));
+
+    private static bool MayFightBoss(TribeGroup group) => group.Work == TribeWork.WithBoss && TribeBehavior.IsKnown(TribeWork.WithBoss);
+
+    /// <summary>Scientists need no node, and a table waits for them without a round too.</summary>
+    private static bool Leads(CharacterRoleProfile unit) => unit.Role == CharacterRoleType.Scientist
+        ? TribeBehavior.GroupOf(unit).Work is TribeWork.AtTable or TribeWork.Explore
+        : IsRunning && SwitchOf(unit.Role) is UpgradeType type && IsOn(type);
+
+    /// <summary>It stands, goes home for the automation, goes back to its post after a fight, or has looked at its wall.</summary>
+    private static bool IsFree(SquadOrderRunner runner) =>
+        runner.ActsItself && (runner.Current == Order.None || runner.Current == Order.Return || runner.Current == Order.Move || runner.HasLooked);
 
     private static bool GoHome(SquadOrderRunner runner) => runner.IsAutomatic = runner.TryReturn();
 
     private void Think()
     {
-        if (!IsRunning || !Switches.Any(IsOn)) return;
-
-        // What sleeps in the fog is not active and is not found. An enemy can also walk back into it.
-        List<Health> enemies = FindObjectsByType<SquadOrderRunner>(FindObjectsSortMode.None).Where(unit => unit.gameObject.layer == SquadOrderRunner.HostileLayer)
-            .Select(unit => unit.GetComponent<Health>()).Where(enemy => IsAlive(enemy) && FogOfWar.Current.IsOpen(enemy.transform.position)).ToList();
-        List<ResourceNode> nodes = FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).Where(node => node.CanBeGathered && FogOfWar.Current.IsOpen(node.transform.position)
-            && !enemies.Any(enemy => Vector3.Distance(enemy.transform.position, node.transform.position) < _guardedRadius)).ToList();
-        List<Health> seen = enemies.ToList();
-        enemies.RemoveAll(IsAtForbiddenBoss);
-        List<Health> attackers = WorkersRetreat && IsOn(UpgradeType.AutoGather) ? new List<Health>() : enemies.Where(AttacksWorker).ToList();
-        bool isBaseWatched = false;
+        _enemies = SeenEnemies.ToList();
+        _awayFromBoss = null;
+        _nodes = null;
+        _walls = null;
+        // All ways from the base go through one door: what one of a group has not found from there the others need not search for.
+        var hopeless = new HashSet<TribeGroup>();
 
         foreach (CharacterRoleProfile unit in Tribe)
         {
             var runner = unit.GetComponent<SquadOrderRunner>();
-            if (!unit.IsAiControlled || !IsAlive(unit.Character.CharacterHealth) || !runner.isActiveAndEnabled || !(SwitchOf(unit.Role) is UpgradeType type) || !IsOn(type)) continue;
+            if (!unit.IsAiControlled || !IsAlive(unit.Character.CharacterHealth) || !runner.isActiveAndEnabled) continue;
 
-            // The boss may have come out of the fog, or the enemy has led the unit to it.
-            if (type == UpgradeType.AutoFight && FightsAtBossUnasked(runner))
+            TribeGroup group = TribeBehavior.GroupOf(unit);
+            bool isLed = Leads(unit), isFree = IsFree(runner), isAtBase = RoundManager.Instance.IsAtBase(unit);
+
+            if (TribeBehavior.IsFighter(unit.Role))
             {
-                GoHome(runner);
-                continue;
+                // The boss may have come out of the fog, or the enemy has led the unit to it.
+                if (TryTurnBack(runner)) continue;
+
+                // A wounded one waits at home until it is whole. An order of the player is carried out to the end.
+                if (group.Flees && runner.MustHeal && runner.ActsItself)
+                {
+                    if (runner.Current != Order.Return && !isAtBase) runner.LeaveWounded(IsRunning && !isLed);
+                    continue;
+                }
+
+                if (!isLed && isFree) runner.ComeBack();
+                if (isLed && (isFree || runner.IsAutomatic) && !AttacksWorker(runner.Target)
+                    && Nearest(runner, TargetsOf(group).Where(AttacksWorker)) is Health attacker && runner.TryAttack(attacker))
+                {
+                    runner.IsAutomatic = true;
+                    continue;
+                }
             }
 
-            bool isFree = runner.Current == Order.None;
-            if (type == UpgradeType.AutoFight && (isFree || runner.IsAutomatic) && !attackers.Contains(runner.Target) && Nearest(runner, attackers) is Health attacker && runner.TryAttack(attacker))
+            if (!isLed || !isFree) continue;
+            bool isHopeless = isAtBase && hopeless.Contains(group);
+            if (!isHopeless && TryWork(runner, group))
             {
                 runner.IsAutomatic = true;
                 continue;
             }
 
-            if (!isFree && !(runner.IsAutomatic && runner.Current == Order.Return)) continue;
-            bool isAtBase = RoundManager.Instance.IsAtBase(unit), isIdleWorker = isAtBase && type == UpgradeType.AutoGather;
-            if (!(isIdleWorker && isBaseWatched) && TryWork(runner, type, nodes, enemies, seen))
-            {
-                runner.IsAutomatic = true;
-                continue;
-            }
-
-            // All ways from the base go through one door. It could walk to a resource and was not sent: enemies see the way, so the others at the base need not search as long for the same answer.
-            isBaseWatched |= isIdleWorker && nodes.Any(place => place.HasWorkerCapacity && runner.CanReach(place.transform.position));
-            if (isFree && (!isAtBase || (unit.Gatherer && unit.Gatherer.Cargo > 0))) GoHome(runner);
+            // One that is stuck finds nothing either, that says nothing about the others.
+            if (isAtBase && !isHopeless && runner.CanReach(DungeonMaster.Current.FeedingPoint(unit.transform.position))) hopeless.Add(group);
+            if (runner.Current != Order.Return && (!isAtBase || (unit.Gatherer && unit.Gatherer.Cargo > 0))) GoHome(runner);
         }
     }
 
-    /// <summary>The boss without its switch, and everybody so near that it would notice or chase those who fight there. Near along the way: it does neither through a wall.
+    /// <summary>Living enemies without fog over them, the boss too. What sleeps in the fog is not active, but an enemy can also walk back into it.</summary>
+    private static IEnumerable<Health> SeenEnemies =>
+        RoundManager.Instance.Enemies.Where(enemy => enemy.gameObject.activeInHierarchy && FogOfWar.Current.IsOpen(enemy.transform.position));
+
+    /// <summary>The boss and everybody so near that it would notice or chase those who fight there. Near along the way: it does neither through a wall.
     /// A boss asleep in the fog counts too, a fight at its door wakes it.</summary>
-    private static bool IsAtForbiddenBoss(Health enemy)
+    private static bool IsAtBoss(Health enemy)
     {
         Health boss = RoundManager.Instance.Boss;
-        if (!enemy || !boss || !IsAlive(boss) || IsOn(UpgradeType.AutoBoss)) return false;
+        if (!enemy || !boss || !IsAlive(boss)) return false;
         Vector3 lair = boss.transform.position;
         float radius = boss.GetComponent<SquadOrderRunner>().ChaseRadius;
         return enemy == boss || Vector3.Distance(enemy.transform.position, lair) < radius && enemy.TryGetComponent(out SquadOrderRunner runner) && runner.WayTo(lair) < radius;
     }
 
-    private static bool AttacksWorker(Health enemy) =>
-        enemy.GetComponent<SquadOrderRunner>().Target is Health victim && victim && victim.TryGetComponent(out CharacterRoleProfile unit) && unit.Role == CharacterRoleType.Worker;
+    /// <summary>Workers who run away need no help.</summary>
+    private static bool AttacksWorker(Health enemy) => enemy && enemy.GetComponent<SquadOrderRunner>().Target is Health victim && victim
+        && victim.TryGetComponent(out CharacterRoleProfile unit) && unit.Role == CharacterRoleType.Worker && !TribeBehavior.GroupOf(unit).Flees;
 
-    /// <param name="seen">With the boss, it is dangerous even when it is not a target.</param>
-    private bool TryWork(SquadOrderRunner runner, UpgradeType type, List<ResourceNode> nodes, List<Health> enemies, List<Health> seen)
+    private List<Health> TargetsOf(TribeGroup group) => MayFightBoss(group) ? _enemies : _awayFromBoss ??= _enemies.Where(enemy => !IsAtBoss(enemy)).ToList();
+
+    private bool IsGuarded(Vector3 place) => _enemies.Any(enemy => Vector3.Distance(enemy.transform.position, place) < _guardedRadius);
+
+    private bool TryWork(SquadOrderRunner runner, TribeGroup group)
     {
-        switch (type)
+        switch (group.Role)
         {
-            case UpgradeType.AutomationPanel:
+            case CharacterRoleType.Scout:
                 return runner.CanExplore() && runner.TryExplore();
-            case UpgradeType.AutoGather: // the workers sent before have taken their places
-                ResourceNode node = Nearest(runner, nodes.Where(place => place.HasWorkerCapacity), WorkersRetreat ? seen : null); // it would turn back at the same enemy again and again
-                return node && runner.TryGather(node);
+            case CharacterRoleType.Worker:
+                _nodes ??= FindObjectsByType<ResourceNode>(FindObjectsSortMode.None)
+                    .Where(node => node.CanBeGathered && FogOfWar.Current.IsOpen(node.transform.position) && !IsGuarded(node.transform.position)).ToList();
+                // The workers sent before have taken their places.
+                ResourceNode nearest = Nearest(runner, _nodes.Where(node => node.HasWorkerCapacity && Wants(group.Work, node.Type)));
+                return nearest && runner.TryGather(nearest);
+            case CharacterRoleType.Scientist:
+                return group.Work == TribeWork.AtTable ? TryStudy(runner) : IsRunning && TryInspect(runner);
             default:
-                Health enemy = Nearest(runner, enemies);
+                Health enemy = Nearest(runner, TargetsOf(group));
                 return enemy && runner.TryAttack(enemy);
         }
     }
 
-    private T Nearest<T>(SquadOrderRunner runner, IEnumerable<T> targets, List<Health> watchers = null) where T : Component
+    private static bool Wants(TribeWork work, ResourceType type) => work switch
     {
-        // Not FirstOrDefault(CanReach): after OrderBy it asks for a way to every target, that was 9 ms for each fighter in a round of 150 cells.
+        TribeWork.Cardboard => type == ResourceType.Wood,
+        TribeWork.Iron => type == ResourceType.Metal,
+        TribeWork.Circuits => type == ResourceType.Circuits,
+        _ => true
+    };
+
+    private static bool TryStudy(SquadOrderRunner scientist)
+    {
+        foreach ((BaseBuilding table, int side) in ScholarTables.Current.FreePlaces().OrderBy(free => (ScholarTables.PlaceAt(free.table, free.side) - scientist.transform.position).sqrMagnitude))
+            if (CanChoose(scientist, ScholarTables.PlaceAt(table, side))) return scientist.TryStudy(table, side);
+        return false;
+    }
+
+    /// <summary>Any wall without enemies beside it, a near one more often.</summary>
+    private bool TryInspect(SquadOrderRunner scientist)
+    {
+        _walls ??= FogOfWar.Current.OpenWalls().Where(wall => !IsGuarded(wall)).ToList();
+        Vector3 from = scientist.transform.position;
+        foreach (Vector3 wall in _walls.Where(wall => Vector3.Distance(wall, from) > SameWall).OrderBy(wall => Vector3.Distance(wall, from) * Random.value).Take(WallTries))
+            if (CanChoose(scientist, wall)) return scientist.TryInspect(wall);
+        return false;
+    }
+
+    private static T Nearest<T>(SquadOrderRunner runner, IEnumerable<T> targets) where T : Component
+    {
+        // Not FirstOrDefault(CanChoose): after OrderBy it asks for a way to every target, that was 9 ms for each fighter in a round of 150 cells.
         foreach (T target in targets.OrderBy(target => (target.transform.position - runner.transform.position).sqrMagnitude))
-            if (runner.CanReach(target.transform.position, watchers, _guardedRadius + SightMargin)) return target;
+            if (CanChoose(runner, target.transform.position)) return target;
         return null;
     }
 }
