@@ -4,7 +4,7 @@ using GameModes;
 using GameResources;
 using UnityEngine;
 
-/// <summary>Kinds of decor. Slots keep the names, so new kinds can be added anywhere.</summary>
+/// <summary>Kinds of decor. Slots keep the names, but the price list in the prefab keeps the numbers: new kinds go to the end.</summary>
 public enum DecorType { NewYearTree, Snowman, Gifts, Lamp }
 
 /// <summary>Decor of the base: the price list, the things that stand and their cells in the save slot.</summary>

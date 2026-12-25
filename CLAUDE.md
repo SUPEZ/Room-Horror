@@ -35,11 +35,11 @@
 ## Код
 
 1. Комментарии в коде — по-английски, только «почему». Поля — `[SerializeField] private`, компоненты — `[AddComponentMenu("Room Horror/…")]`.
-2. Числа баланса лежат в префабах и сцене: новое значение по умолчанию в скрипте готовый префаб не меняет.
+2. Числа баланса лежат в префабах, сцене и `Assets/ScriptableObjects`: новое значение по умолчанию в скрипте их не меняет. Сложность кона и награды — в коде.
 3. У каждого нового файла в `Assets` есть `.meta`. Скрипт переименовываем вместе с ним, поля — с `[FormerlySerializedAs]`.
 4. Чужой код не правим: `TopDownEngine`, `FImpossible Creations`, `Plugins/Zenject`, `TBSFramework`, `Cainos`, `FunkyCode`, `MPUIKit`, `Nytrock`, `Packages/com.jbooth.better-lit-shader`.
 5. Весь текст для игрока — через `Loc.T("Русский текст")`, английский перевод — в `Loc.English.cs`.
-6. У каждого состояния один хозяин: выделение — `ManipulatorMode`, кон — `RoundManager`, ресурсы — `CollectedResourcesManager`, туман — `FogOfWar`, вещи на базе — `DungeonMaster` и `Decor`, учёность и улучшения — `Upgrades`, параметры — `GameSettings`.
+6. У каждого состояния один хозяин: выделение — `ManipulatorMode`, кон — `RoundManager`, ресурсы — `CollectedResourcesManager`, туман — `FogOfWar`, вещи на базе — `DungeonMaster` и `Decor`, учёность и улучшения — `Upgrades`, галочки автоматизации — `Automation`, параметры — `GameSettings`.
 
 ## Спрайты, камера, свет
 
@@ -54,10 +54,10 @@
 | Что | Как | Когда |
 |---|---|---|
 | Компиляция без Unity, секунды | `bash Tools/Agents/compile-check.sh [папка проекта]` | после каждой правки кода |
-| Кон целиком, около минуты | `Tools → Room Horror → Check the Round Loop (Play Mode)`, метод `RoundPlayCheck.Run` | правка генерации, экономики, тумана, сохранений, боя |
-| Приказы и выделение, около минуты | `Tools → Room Horror → Check Squad Orders in Play Mode`, метод `SquadOrderPlayCheck.Run` | правка управления и юнитов |
-| Окна рабочего стола: перетаскивание, размеры, язык, около 10 секунд | `Tools → Room Horror → Check the Desktop Windows (Play Mode)`, метод `WindowPlayCheck.Run` | правка окон, параметров, размеров |
-| Правила: нормалки, перевод, окна, секунды | `Tools → Room Horror → Check Project Rules`, метод `ProjectRulesCheck.Run` | новый спрайт, новый текст, правка окон |
+| Кон целиком, около двух минут | `Tools → Room Horror → Check the Round Loop (Play Mode)`, метод `RoundPlayCheck.Run` | правка генерации, экономики, улучшений, тумана, сохранений, боя, автоматизации |
+| Приказы и выделение, около 20 секунд | `Tools → Room Horror → Check Squad Orders in Play Mode`, метод `SquadOrderPlayCheck.Run` | правка управления и юнитов |
+| Окна рабочего стола: перетаскивание, размеры, язык, около 20 секунд | `Tools → Room Horror → Check the Desktop Windows (Play Mode)`, метод `WindowPlayCheck.Run` | правка окон, параметров, размеров |
+| Правила: нормалки, перевод, окна, секунды | `Tools → Room Horror → Check Project Rules`, метод `ProjectRulesCheck.Run` | новый спрайт, клип, текст или префаб в мире, правка окон, материалов подземелья, шейдера спрайтов, дерева улучшений |
 | Документы: ссылки, файлы игры, названные в документах, и документы, названные здесь, секунды | `python C:/UnityProjs/docs-roomhorror/check-docs.py` | правка документов, переименование или удаление файла игры |
 
 Все три игровые проверки пользуются своими слотами сохранения и не трогают слоты игрока.

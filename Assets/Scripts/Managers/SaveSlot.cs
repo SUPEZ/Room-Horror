@@ -21,7 +21,7 @@ public sealed class SaveSlot
     [Serializable]
     public struct StoredDecor
     {
-        /// <summary>Name of a DecorType, so that new kinds can be added in any place of the list.</summary>
+        /// <summary>Name of a DecorType: a kind this version does not know is skipped, not taken for another one.</summary>
         public string Type;
         public Vector2Int Cell;
     }
@@ -84,7 +84,7 @@ public sealed class SaveSlot
     public List<StoredDecor> Decor = new List<StoredDecor>();
     /// <summary>All that scientists have gathered, levels and points are counted from it.</summary>
     public int Scholarship;
-    /// <summary>Names of learnt UpgradeType, so that new kinds can be added in any place of the list.</summary>
+    /// <summary>Names of learnt UpgradeType: a node this version does not know stays in the list and does nothing.</summary>
     public List<string> Upgrades = new List<string>();
     /// <summary>Names of the UpgradeType whose switch of Automation is on. Empty in older slots: nothing works by itself.</summary>
     public List<string> Automation = new List<string>();

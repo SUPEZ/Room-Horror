@@ -28,7 +28,7 @@ public static class RoundPlayCheck
     private const float Speed = 4f;
     private const string LastSlotKey = "RoomHorror.LastSlot";
 
-    static RoundPlayCheck() => PlayCheck.Resume(nameof(RoundPlayCheck), CheckSlot, Check(), Speed); // fast, the check takes about a minute then
+    static RoundPlayCheck() => PlayCheck.Resume(nameof(RoundPlayCheck), CheckSlot, Check(), Speed); // fast, the check takes about two minutes then
 
     [MenuItem("Tools/Room Horror/Check the Round Loop (Play Mode)")]
     public static void Run() => PlayCheck.Start(nameof(RoundPlayCheck), CheckSlot);

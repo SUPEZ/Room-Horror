@@ -4,7 +4,7 @@ How the systems connect and what must not break. Required behaviour is in `specs
 
 ## Scene
 
-`Assets/Scenes/MainHideoutScene3D.unity` is the game, first in the build list: opening a save slot reloads it by build index. The whole interface is `Assets/Prefabs/UI/Desktop.prefab`. Balance numbers live in prefabs and the scene, a new default in a script does not change them.
+`Assets/Scenes/MainHideoutScene3D.unity` is the game, first in the build list: opening a save slot reloads it by build index. The whole interface is `Assets/Prefabs/UI/Desktop.prefab`. Serialized numbers live in prefabs, the scene and `Assets/ScriptableObjects`, a new default in a script does not change them. Difficulty, rewards and sight are in code; the table of places is in `game-loop-and-difficulty.md`.
 
 ## One owner per state
 
@@ -16,6 +16,7 @@ How the systems connect and what must not break. Required behaviour is in `specs
 | fog | `FogOfWar` |
 | things at the base | `DungeonMaster`, `Decor` |
 | scholarship, learnt upgrades | `Upgrades` |
+| switches of the automation | `Automation` |
 | parameters | `GameSettings` |
 | slot data | `SaveSlot` |
 
@@ -36,13 +37,13 @@ Windows only show and ask. They keep no game state.
 - `StagedDungeonGenerationManager`: `BuildRound` / `RebuildRound` / `RemoveRound` build geometry under `RoundRoot`, one section per frame, then update the NavMesh. It also hangs lamps and closes the exits. The base stays. State is polled by `RoundManager` (`GenerationState`).
 - `RoundManager.BeginRound` order: cover with fog, spawn enemies, `RoundContents.Fill`, `OpenExit`. Each enemy and room reseeds `Random`, so a dead enemy or a taken find does not move the others. Stored data refers to them by index.
 - `RoundContents`: resource nodes and finds, and puts them and the round lamps to sleep in the fog.
-- `RoundFind`: blueprint, map, captive; taken by coming close or clicking (`TryTake`). Static event `Taken` feeds `RoundMessages`.
+- `RoundFind`: blueprint, map, captive; taken by coming close (`TryTake`), a captive only after its guards are dead, a blueprint also by a click. Static event `Taken` feeds `RoundMessages`.
 - `BaseDoor.Open`: crumbles a copy of the sprite texture (the asset stays whole), then removes the blocker.
 
 ## Fog (`specs/fog-and-exploration.md`)
 
 - `FogOfWar` sits on the generator object. `ShowBase` and `CoverRound` are called by `RoundManager`.
-- Opening: each registered tribesman, when it enters a new cell, calls `Look` for `SightOf(role)` steps along linked cells of `RoundLayout`; a map find calls `Look` too. Open cells stay open.
+- Opening: `FogOfWar` calls `Look` for every registered tribesman whose cell or sight has changed, `SightOf(role)` steps along linked cells of `RoundLayout`; a map find and the upgrade `OldMap` call it too. Open cells stay open.
 - Hiding: `Hide(thing, cell)` deactivates enemies, lamps, nodes and finds until the cell opens. A sleeping enemy runs no `Update` and `FindObjectsByType` does not see it.
 - Scouting: `TryGetFrontier` / `ForgetGoal`, used by `SquadOrderRunner`.
 - The picture is one cloud triangle with `Assets/Art/Shaders/FogOfWar.shader`; it needs the camera depth texture.
@@ -51,19 +52,21 @@ Windows only show and ask. They keep no game state.
 
 - `ManipulatorMode`: selection (`SelectionChanged`), right click → menu (`UnitMenuRequested`, `BuildingMenuRequested`) or order (attack, gather, return, move). Listeners: `HeroSelectionListView`, `UnitMenu`. `SquadWindow` polls it. Do not keep a second selection list.
 - `SquadOrderRunner`: the only executor of orders, for tribesmen (layer 9) and enemies (layer 13). Suspends `AIBrain` for the length of an order. Movement is TopDown Engine `CharacterPathfinder3D`, not `NavMeshAgent`. Move and return orders ignore enemies (that is retreat).
-- `CharacterGatherer`: one gather cycle with a reserved `ResourceNode` slot; unloads by itself near the dungeon master. `SquadOrderRunner` assigns it through `CharacterTaskManager.TryAssignGatherTask` (events `GatherTaskStarted` and others).
+- `CharacterGatherer`: one gather cycle with a reserved `ResourceNode` slot, it walks there by its own path, without the pathfinder; unloads by itself near the dungeon master. `SquadOrderRunner` assigns it through `CharacterTaskManager.TryAssignGatherTask` (events `GatherTaskStarted` and others).
+- `SquadOrderRunner` and `CharacterGatherer` both walk from corner to corner with `SquadOrderRunner.HasPassed`: on slow frames a unit steps over a corner and would circle around it.
 - `CharacterTaskManager.RegisteredCharacters` is the list of the tribe. Role rules: `CharacterRoleProfile.CanAcceptTask`.
-- `UnitMenu` only issues orders (`TryAttackNearest`, `TryExplore`, `TryGoToFind`, `TryProspect`), rename, recycle, properties.
-- `CharacterSpawner`: creates units, adds missing components, `ApplyStats` from role and machines.
+- `UnitMenu` keeps no state: orders (`TryAttackNearest`, `TryExplore`, `TryGoToFind`, `TryProspect`), direct control, rename, recycle, properties; for things at the base move, upgrade, remove.
+- `CharacterSpawner`: creates units, adds missing components, `ApplyStats` from role, upgrades and machines.
 
 ## Economy and building (`specs/economy-and-building.md`)
 
 - `CollectedResourcesManager`: amounts, event `ResourceAmountChanged`. `Price` pays all resources or nothing (`TryPay`).
-- `DungeonMaster`: `Feed`, machines (`TryBuildMachine`, `TryUpgradeMachine`, `Learn`), tribesmen (`TryMakeTribesman`, `TryRecycle`). Events `Changed`, static `Clicked` (opens its window). `DungeonMasterWindow` calls it.
+- Souls (`ResourceType.Souls`) come only from `RoundManager.CountKill`, one for a dead enemy. `Price` does not know them: nothing is bought for them yet.
+- `DungeonMaster`: `Feed`, machines (`TryBuildMachine`, `TryUpgradeMachine`, `Learn`), tribesmen (`TryMakeTribesman`, `TryRecycle`). Static event `Clicked` opens its window. No event tells about changes, `DungeonMasterWindow` calls it and asks again four times a second.
 - `Decor` (same object): price list, standing things, `TryBuild`, `Remove`, stores cells as `DecorType` names.
 - `BaseGrid`: 1 m cells, `Check` says why a place is not free. `BaseBuilding`: anything on the grid, list `All`, pushes units out after `MoveTo`.
-- `BuilderMode`: ghost and grid for a `Plan`; payment happens in `Plan.Build` on the click, so cancelling costs nothing. Event `Finished`.
-- The order of `MachineType` is the order in the save file: append only.
+- `BuilderMode`: ghost and grid for a `Plan`; payment happens in `Plan.Build` on the click, so cancelling costs nothing. Both bring `Manipulator` back; there is no event, ask `enabled`.
+- Append only, their numbers are stored: `MachineType`, `ResourceType`, `CharacterRoleType`, `CorridorSide` and the bits of `RoundPerks` in the save file, `DecorType` in `CardboardFactory.prefab`, `UpgradeType` in `CardboardUpgrades.asset`.
 
 ## Upgrades (`specs/upgrades.md`)
 
@@ -72,12 +75,20 @@ Windows only show and ask. They keep no game state.
 - `RoundManager` and `RoundFind` report rooms, finds and the boss with `StudyRooms`, `StudyFind`, `StudyBoss`.
 - `UpgradesWindow` only shows the tree and calls `TryLearn`.
 
+## Automation (`specs/automation.md`)
+
+- `Automation` (on the dungeon master): the switches live in the slot, `IsOn` is false while the node is not learnt. `AutomationWindow` calls `Set` and `WorkersRetreat`, `Upgrades.TryLearn` calls `SwitchOnLearnt`.
+- `Think` gives orders once a second, only in the state `Running`; on the way home `RoundManager.CallHome` does it. It takes free units and those it leads itself, never a unit with an order of the player or under direct control.
+- It has no movement of its own: orders go through `SquadOrderRunner` and get the mark `IsAutomatic`, any other order removes it. The runner asks back between two thoughts: `SendHome` (nothing left to explore), `TryRetreat` (a worker has seen an enemy), `Avoids` (the enemy stands at the boss nobody has allowed to fight).
+- A hidden scout (`SquadOrderRunner.IsHidden`) is neither noticed nor fights; `CombatFeedback` makes it see-through.
+
 ## Save slots (`specs/saves.md`)
 
 - `SaveSlot`: three slots, one JSON file each in `Application.persistentDataPath`. Fields are only added; an empty value means the old behaviour. `SaveSlot.StoredRound` keeps only what the tribe has changed, the rest repeats from the seed.
-- Written by `RoundManager.SaveProgress`: every 20 s of a round, on quit, death, kill, find, purchase, move, rename, round start and close, slot switch. Feeding alone does not call it. Callers write their own fields first (`Machines`, `Decor`, `Blueprints`).
+- Written by `RoundManager.SaveProgress`: every 20 s of a round, on quit, a lost tribesman, the dead boss, find, purchase, learnt upgrade, switch of the automation, move, rename, round start and close, slot switch. Frequent events (feeding, an ordinary kill) call `SaveSoon`: one save within a second. Callers write their own fields first (`Machines`, `Decor`, `Blueprints`).
+- The file is written in the background: `SaveSlot.Flush()` before reading or replacing it.
 - Restore order: **base** (resources, `RestoreMachines`, `Decor.Restore`) → **round** (`RebuildRound`, then `BeginRound` with the stored data) → **tribe** (`RestoreTribe`). Nothing is saved before the tribe is back, so a half-loaded scene cannot overwrite the slot.
-- A round whose plan print differs or that fails to build is dropped with a warning; the tribe stays at the base.
+- A round whose plan print differs or that fails to build is dropped with a warning; the tribe stays at the base. The print knows the plan and `EnemiesPerRoom` only: another count or order of enemies in `BeginRound` or of nodes in `RoundContents.Fill` silently gives `Killed` and `Left` of stored rounds to others.
 
 ## Interface (`specs/desktop-ui.md`)
 
@@ -93,9 +104,10 @@ Windows only show and ask. They keep no game state.
 - `WorldLook`: ambient colours, post processing, brightness, and a directional light under `CameraManager.viewLight` that shines only on rendering layer `WorldLook.SpriteLayer`, named `Sprites` (`SpriteLightLayer` restores the name).
 - `RotateTowardsCamera` turns sprites to the camera and puts them on that layer. A sprite without it gets no sprite light.
 - Every world sprite: `CharacterLitMat` plus `_NormalMap` in Secondary Textures. Only shining parts (`GlowMat`) and shadows are exempt. Mirror with `flipX`, never a negative scale.
+- With the SRP Batcher `flipX` and `color` of a `SpriteRenderer` are not in the vertices: `Character Lit Shader` takes them from `unity_SpriteProps` and `unity_SpriteColor`. Another shader for sprites needs the same.
 - `LampShadows` (prefab from `Resources`, made by `WorldLook`): shadows of things and walls from the lamps URP already draws. One pass over a flat map of the floor, then the opaque picture is darkened. `RotateTowardsCamera` adds a `LampShadowCaster` to every standing sprite; walls come from `RoundLayout` through `LampShadowWalls`, once per round. The glow a character carries gives no shadows.
 - `Lamp`: light and picture flicker, picture hidden when its wall is seen from behind. `Garland`: the New Year tree.
 
 ## Generation and navigation
 
-After any runtime geometry change the active `NavMeshSurface`s must be updated before orders into the new area. `RandomDecal` picks tile decals from the base or round seed, so they need no saving.
+After floors or walls change at runtime the active `NavMeshSurface`s must be updated before orders into the new area. Machines and decor cut it themselves (`NavMeshObstacle`). `RandomDecal` picks tile decals from the base or round seed, so they need no saving.
