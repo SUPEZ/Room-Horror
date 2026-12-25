@@ -51,7 +51,7 @@ Windows only show and ask. They keep no game state.
 ## Tribe and orders (`specs/tribe-orders-combat.md`)
 
 - `ManipulatorMode`: selection (`SelectionChanged`), right click → menu (`UnitMenuRequested`, `BuildingMenuRequested`) or order (attack, gather, return, move). Listeners: `HeroSelectionListView`, `UnitMenu`. `SquadWindow` polls it. Do not keep a second selection list.
-- `SquadOrderRunner`: the only executor of orders, for tribesmen (layer 9) and enemies (layer 13). Suspends `AIBrain` for the length of an order. Movement is TopDown Engine `CharacterPathfinder3D`, not `NavMeshAgent`. Move and return orders ignore enemies (that is retreat).
+- `SquadOrderRunner`: the only executor of orders, for tribesmen (layer 9) and enemies (layer 13). Suspends `AIBrain` for the length of an order. Movement is TopDown Engine `CharacterPathfinder3D`, not `NavMeshAgent`. Move and return orders ignore enemies (that is retreat). With an attack order the unit strikes when its own enemy is in reach; when others close the way, it strikes those beside it and goes on (`Victim`). The two seconds a blow holds the unit do not count as a closed way.
 - `CharacterGatherer`: one gather cycle with a reserved `ResourceNode` slot, it walks there by its own path, without the pathfinder; unloads by itself near the dungeon master. `SquadOrderRunner` assigns it through `CharacterTaskManager.TryAssignGatherTask` (events `GatherTaskStarted` and others).
 - `SquadOrderRunner` and `CharacterGatherer` both walk from corner to corner with `SquadOrderRunner.HasPassed`: on slow frames a unit steps over a corner and would circle around it.
 - `CharacterTaskManager.RegisteredCharacters` is the list of the tribe. Role rules: `CharacterRoleProfile.CanAcceptTask`.
@@ -79,8 +79,8 @@ Windows only show and ask. They keep no game state.
 
 - `Automation` (on the dungeon master): the switches live in the slot, `IsOn` is false while the node is not learnt. `AutomationWindow` calls `Set` and `WorkersRetreat`, `Upgrades.TryLearn` calls `SwitchOnLearnt`.
 - `Think` gives orders once a second, only in the state `Running`; on the way home `RoundManager.CallHome` does it. It takes free units and those it leads itself, never a unit with an order of the player or under direct control.
-- It has no movement of its own: orders go through `SquadOrderRunner` and get the mark `IsAutomatic`, any other order removes it. The runner asks back between two thoughts: `SendHome` (nothing left to explore), `TryRetreat` (a worker has seen an enemy), `Avoids` (the enemy stands at the boss nobody has allowed to fight).
-- A hidden scout (`SquadOrderRunner.IsHidden`) is neither noticed nor fights; `CombatFeedback` makes it see-through.
+- It has no movement of its own: orders go through `SquadOrderRunner` and get the mark `IsAutomatic`, any other order removes it. The runner asks back between two thoughts: `SendHome` (nothing left to explore), `TryRetreat` (a worker has seen an enemy), `Avoids` and `TryTurnBack` (the enemy, or the one that closes the way to it, stands at the boss nobody has allowed to fight; near is measured along the way, `WayTo`).
+- A hidden scout (`SquadOrderRunner.IsHidden`) is neither noticed nor fights, and it walks through enemies: an ambush closes the whole corridor. `CombatFeedback` makes it see-through, the grid of holes in the shader walks with the sprite (`SpriteGrid`).
 
 ## Save slots (`specs/saves.md`)
 

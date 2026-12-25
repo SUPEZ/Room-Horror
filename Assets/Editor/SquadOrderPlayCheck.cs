@@ -432,6 +432,31 @@ public static class SquadOrderPlayCheck
         Selection.Select(warrior.gameObject);
         Dispatch(null, enemies.First(enemy => enemy.CurrentHealth > 0));
         Require(Selection.LastAcceptedOrderCount == 1, "The attack order of the right click is refused");
+
+        // Three others stand shoulder to shoulder and close the corridor before the enemy. Nobody helps the warrior.
+        foreach (var unit in Tribe) Runner(unit).enabled = unit == warrior;
+        List<Vector2Int> path = Generator.Layout.Path;
+        int straight = Enumerable.Range(1, path.Count - 2).First(i => path[i + 1] - path[i] == path[i] - path[i - 1]);
+        Vector3 middle = Generator.CellToWorld(path[straight]), ahead = Generator.CellToWorld(path[straight + 1]) - middle, side = Vector3.Cross(Vector3.up, ahead.normalized);
+        foreach (Health enemy in enemies.Where(enemy => enemy)) enemy.gameObject.SetActive(false);
+        PlayCheck.Put(warrior, middle - ahead);
+        yield return Wait(1f); // it stands firm
+        GameObject ambush = AddEnemies(middle + ahead, middle - ahead * 1.4f, middle - side, middle, middle + side);
+        foreach (var each in ambush.GetComponentsInChildren<SquadOrderRunner>()) each.enabled = false;
+        Health behind = ambush.GetComponentsInChildren<Health>()[0], neighbour = ambush.GetComponentsInChildren<Health>()[1];
+        yield return null;
+        // The new order comes right after a blow, while the weapon still holds the warrior: the neighbour is in reach, but not in the way.
+        Require(Runner(warrior).TryAttack(neighbour), "The warrior has refused to attack its neighbour");
+        yield return Until(() => neighbour.CurrentHealth < neighbour.MaximumHealth, 10f, () => "the warrior does not hit its neighbour: " + Describe(warrior));
+        yield return Wait(0.5f); // the blow has thrown it back
+        PlayCheck.Put(neighbour, warrior.transform.position - ahead * 0.4f);
+        health = neighbour.CurrentHealth;
+        Require(Runner(warrior).TryAttack(behind), "The warrior has refused to attack");
+        yield return Until(() => behind.CurrentHealth < behind.MaximumHealth, 20f, () => "the warrior does not cut its way to the enemy: " + Describe(warrior));
+        Require(Runner(warrior).IsSentTo(behind), "The warrior has lost its order: " + Describe(warrior));
+        Require(neighbour.CurrentHealth == health, $"The warrior has hit an enemy that was not in its way, {neighbour.CurrentHealth} of {health} are left: " + Describe(warrior));
+        Object.Destroy(ambush);
+        foreach (var unit in Tribe) Runner(unit).enabled = true;
     }
 
     private static IEnumerator CheckReturn()

@@ -104,11 +104,17 @@ public sealed class Automation : MonoBehaviour
     }
 
     /// <summary>Fighters the automation leads do not start a fight at the boss themselves until the player allows it.</summary>
-    public static bool Avoids(SquadOrderRunner fighter, Health enemy) => IsRunning && IsOn(UpgradeType.AutoFight) && IsAtForbiddenBoss(enemy)
-        && fighter.TryGetComponent(out CharacterRoleProfile unit) && SwitchOf(unit.Role) == UpgradeType.AutoFight;
+    public static bool Avoids(SquadOrderRunner fighter, Health enemy) => fighter.Current != Order.Attack && LeadsToFight(fighter) && IsAtForbiddenBoss(enemy);
 
-    /// <summary>Its enemy stands at the boss, and it was not the player who has sent it there.</summary>
-    private static bool FightsAtBossUnasked(SquadOrderRunner fighter) => IsAtForbiddenBoss(fighter.Target) && (fighter.IsAutomatic || !fighter.IsSentTo(fighter.Target));
+    /// <summary>Called by a unit before it hits those who close its way. False when it may: it is no fighter of the automation, they are far from the boss, or the player has sent it.</summary>
+    public static bool TryTurnBack(SquadOrderRunner fighter) => LeadsToFight(fighter) && FightsAtBossUnasked(fighter) && GoHome(fighter);
+
+    private static bool LeadsToFight(SquadOrderRunner runner) =>
+        IsRunning && IsOn(UpgradeType.AutoFight) && runner.TryGetComponent(out CharacterRoleProfile unit) && SwitchOf(unit.Role) == UpgradeType.AutoFight;
+
+    /// <summary>Its enemy, or the one it hits on the way there, stands at the boss, and it was not the player who has sent it.</summary>
+    private static bool FightsAtBossUnasked(SquadOrderRunner fighter) =>
+        (IsAtForbiddenBoss(fighter.Target) || IsAtForbiddenBoss(fighter.Victim)) && (fighter.IsAutomatic || !fighter.IsSentTo(fighter.Target));
 
     private static bool GoHome(SquadOrderRunner runner) => runner.IsAutomatic = runner.TryReturn();
 
@@ -159,12 +165,15 @@ public sealed class Automation : MonoBehaviour
         }
     }
 
-    /// <summary>The boss without its switch, and everybody so near that it would notice or chase those who fight there. A boss asleep in the fog counts too, a fight at its door wakes it.</summary>
+    /// <summary>The boss without its switch, and everybody so near that it would notice or chase those who fight there. Near along the way: it does neither through a wall.
+    /// A boss asleep in the fog counts too, a fight at its door wakes it.</summary>
     private static bool IsAtForbiddenBoss(Health enemy)
     {
         Health boss = RoundManager.Instance.Boss;
-        return enemy && boss && IsAlive(boss) && !IsOn(UpgradeType.AutoBoss)
-            && Vector3.Distance(enemy.transform.position, boss.transform.position) < boss.GetComponent<SquadOrderRunner>().ChaseRadius;
+        if (!enemy || !boss || !IsAlive(boss) || IsOn(UpgradeType.AutoBoss)) return false;
+        Vector3 lair = boss.transform.position;
+        float radius = boss.GetComponent<SquadOrderRunner>().ChaseRadius;
+        return enemy == boss || Vector3.Distance(enemy.transform.position, lair) < radius && enemy.TryGetComponent(out SquadOrderRunner runner) && runner.WayTo(lair) < radius;
     }
 
     private static bool AttacksWorker(Health enemy) =>
@@ -186,7 +195,11 @@ public sealed class Automation : MonoBehaviour
         }
     }
 
-    private T Nearest<T>(SquadOrderRunner runner, IEnumerable<T> targets, List<Health> watchers = null) where T : Component =>
-        targets.OrderBy(target => (target.transform.position - runner.transform.position).sqrMagnitude)
-            .FirstOrDefault(target => runner.CanReach(target.transform.position, watchers, _guardedRadius + SightMargin));
+    private T Nearest<T>(SquadOrderRunner runner, IEnumerable<T> targets, List<Health> watchers = null) where T : Component
+    {
+        // Not FirstOrDefault(CanReach): after OrderBy it asks for a way to every target, that was 9 ms for each fighter in a round of 150 cells.
+        foreach (T target in targets.OrderBy(target => (target.transform.position - runner.transform.position).sqrMagnitude))
+            if (runner.CanReach(target.transform.position, watchers, _guardedRadius + SightMargin)) return target;
+        return null;
+    }
 }

@@ -105,6 +105,26 @@ public static class PlayCheck
         }
     }
 
+    /// <summary>Moves a unit at once, its height stays.</summary>
+    public static void Put(Component unit, Vector3 place)
+    {
+        var body = unit.GetComponent<CharacterController>();
+        body.enabled = false; // it would bring the unit back
+        unit.transform.position = new Vector3(place.x, unit.transform.position.y, place.z);
+        body.enabled = true;
+    }
+
+    /// <summary>More enemies for one step, they stand in one object. Three shoulder to shoulder close a corridor.</summary>
+    public static GameObject AddEnemies(params Vector3[] places)
+    {
+        var group = new GameObject("Enemies of the check");
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Enemies/HostileCrate.prefab");
+        var body = prefab.GetComponent<CharacterController>();
+        Vector3 height = Vector3.up * (body.height * 0.5f - body.center.y) * prefab.transform.localScale.y; // feet on the floor
+        foreach (Vector3 place in places) Object.Instantiate(prefab, place + height, Quaternion.identity, group.transform);
+        return group;
+    }
+
     /// <summary>The step before has caused one error in the log on purpose.</summary>
     public static void ExpectError()
     {

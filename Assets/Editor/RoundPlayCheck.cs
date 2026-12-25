@@ -1101,6 +1101,25 @@ public static class RoundPlayCheck
         where (corner - room.Center).sqrMagnitude == 2 && (post - corner).sqrMagnitude <= 6 && (post - room.Center).sqrMagnitude >= 13
         select (corner, post);
 
+    /// <summary>Cells within the reach of the boss in a straight line, but far from it along the way.</summary>
+    private static IEnumerable<Vector2Int> BehindWall(RoundLayout layout)
+    {
+        Vector2Int lair = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Center;
+        var steps = new Dictionary<Vector2Int, int> { [lair] = 0 };
+        var queue = new Queue<Vector2Int>(steps.Keys);
+        while (queue.Count > 0)
+        {
+            Vector2Int cell = queue.Dequeue();
+            foreach (Vector2Int next in RoundLayout.Directions.Select(step => cell + step))
+                if (!steps.ContainsKey(next) && layout.AreLinked(cell, next))
+                {
+                    steps.Add(next, steps[cell] + 1);
+                    queue.Enqueue(next);
+                }
+        }
+        return steps.Where(pair => (pair.Key - lair).sqrMagnitude <= 25 && pair.Value >= 9).Select(pair => pair.Key);
+    }
+
     /// <summary>One short round, the nodes of the branch are learnt on the way. Enemies wake up only where a step needs them.</summary>
     private static IEnumerator CheckAutomation()
     {
@@ -1117,7 +1136,7 @@ public static class RoundPlayCheck
             Vector2Int lair = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Center;
             return layout.Rooms.Count(room => room.IsGuarded) == 3 && Count(layout, RoundLayout.RoomKind.Storage) > 0 && Count(layout, RoundLayout.RoomKind.Map) + Count(layout, RoundLayout.RoomKind.Captive) == 0
                 && layout.Rooms.All(room => room.Cells.Equals(near.Cells) || room.Depth >= near.Depth + 4)
-                && layout.Path.Take(5).All(cell => cell.y == layout.Path[0].y) && layout.Path.Take(7).All(cell => (cell - lair).sqrMagnitude > 36) && NextTo(near, layout).Any();
+                && layout.Path.Take(5).All(cell => cell.y == layout.Path[0].y) && layout.Path.Take(7).All(cell => (cell - lair).sqrMagnitude > 36) && NextTo(near, layout).Any() && BehindWall(layout).Any();
         });
         yield return BuildRound(RoundLayout.MinLength, CorridorSide.East);
 
@@ -1301,6 +1320,23 @@ public static class RoundPlayCheck
         }
         Require(seen > 0.8f, $"The hidden scout was only {seen:0.0} s in front of the enemy"); // it looks around every 0.4 s
 
+        // An ambush closes the corridor.
+        enemy.gameObject.SetActive(false);
+        GameObject ambush = AddEnemies(OnPath(3) + Vector3.back, OnPath(3), OnPath(3) + Vector3.forward);
+        yield return null;
+        Put(scout, OnPath(1));
+        Require(scout.TryExplore(), "The scout has refused to explore");
+        yield return Until(() => Flat(scout.transform.position - OnPath(1)) > 7f, 3f, () => "the hidden scout cannot pass an ambush: " + Both());
+        Require(scout.IsHidden && ambush.GetComponentsInChildren<SquadOrderRunner>().All(each => each.Target == null), "The scout was seen in the ambush: " + Both());
+        Object.Destroy(ambush);
+
+        // Seen inside an enemy, it gets out.
+        enemy.gameObject.SetActive(true);
+        Put(enemy, OnPath(3));
+        Put(scout, OnPath(3) + (OnPath(1) - OnPath(3)).normalized * 0.3f);
+        Require(scout.TryReturn() && !scout.IsHidden, "The scout must go home in plain sight when the player calls it");
+        yield return Until(() => Flat(scout.transform.position - OnPath(3)) > 3f, 3f, () => "the scout is stuck in an enemy: " + Both());
+
         Meet();
         Require(scout.TryMove(OnPath(5)) && !scout.IsHidden, "The scout has refused to go");
         yield return RequireSeeThrough(false);
@@ -1336,16 +1372,14 @@ public static class RoundPlayCheck
         float seen = 0f;
         yield return Until(() =>
         {
-            if (scout.Current == SquadOrderRunner.Order.None || scout.Current == SquadOrderRunner.Order.Return) return true; // nothing is left to open, it can be seen from now on
-            Require(scout.IsHidden && enemies.All(enemy => RunnerOf(enemy).Target == null), "A hidden scout is in a fight: " + Describe(Tribe));
+            if (IsIdleAtHome(scout)) return true;
+            Require(scout.IsHidden && enemies.All(enemy => RunnerOf(enemy).Target == null), "A scout that has finished must go home at once and be hidden all the way, this one is seen: " + Describe(Tribe));
             if (enemies.Any(enemy => Sees(enemy, scout))) seen += Time.deltaTime;
             return false;
-        }, 120f, () => $"{FogOfWar.Current.OpenCells} cells are open, the scout still explores: " + Describe(Tribe));
-        Require(scout.Current == SquadOrderRunner.Order.Return, "A scout that has finished must go home at once, an idle one fights with the last enemy it has found: " + Describe(Tribe));
+        }, 120f, () => $"{FogOfWar.Current.OpenCells} cells are open, the scout is not at home: " + Describe(Tribe));
         foreach (Health enemy in enemies) enemy.gameObject.SetActive(false);
         Require(Generator.Layout.Corridor.Concat(Generator.Layout.Rooms.SelectMany(room => room.AllCells)).All(FogOfWar.Current.IsOpen), "The scout has left a part of the round in the fog: " + Describe(Tribe));
         Require(body.CurrentHealth == body.MaximumHealth && seen > 0f, $"The scout has {body.CurrentHealth} health, it was {seen:0.0} s in front of enemies");
-        yield return ComeHome("Scouts without fog", scout);
         yield return StayIdle("There is no fog, the others are switched off", Tribe.Select(RunnerOf).ToArray());
         Debug.Log($"[RoundPlayCheck] the scout has opened {FogOfWar.Current.OpenCells} cells by itself, {seen:0.0} s in front of enemies");
     }
@@ -1455,6 +1489,37 @@ public static class RoundPlayCheck
         yield return StayIdle("The only enemy stands beside the boss asleep in the fog", fighters);
         boss.gameObject.SetActive(true);
         yield return StayIdle("The only enemy stands beside the boss", fighters);
+        Post(enemies[0], Generator.CellToWorld(BehindWall(Generator.Layout).First()), false);
+        Require(Vector3.Distance(enemies[0].transform.position, lair) < RunnerOf(boss).ChaseRadius, "The enemy behind the wall is too far from the boss");
+        yield return Until(() => fighters.All(unit => unit.Target == enemies[0]), Thinks, () => "nobody goes to an enemy behind the wall of the boss: " + Describe(Tribe));
+
+        // Shut in by the neighbours of the boss: a fighter on its way to another enemy turns back without a blow, one sent to the boss by the player hits them.
+        Vector3 cage = lair + Vector3.left * 3f;
+        for (int i = 0; i < 2; i++)
+        {
+            GameObject ring = AddEnemies(cage + Vector3.left, cage + Vector3.right, cage + Vector3.forward, cage + Vector3.back);
+            foreach (SquadOrderRunner each in ring.GetComponentsInChildren<SquadOrderRunner>()) each.enabled = false;
+            bool IsHurt() => ring.GetComponentsInChildren<Health>().Any(each => each.CurrentHealth < each.MaximumHealth);
+            yield return null;
+            Put(fighters[i], cage);
+            if (i == 0)
+            {
+                yield return Until(() => fighters[0].Current == SquadOrderRunner.Order.Return, 4f, () => "a fighter of the automation stays with the neighbours of the boss: " + Describe(Tribe));
+                Require(!IsHurt(), "A fighter of the automation has hit the neighbours of the boss: " + Describe(Tribe));
+            }
+            else
+            {
+                Require(fighters[1].TryAttack(boss), "A guard has refused to attack the boss");
+                yield return Until(IsHurt, 4f, () => "a fighter of the player does not hit those who close its way to the boss: " + Describe(Tribe));
+                fighters[1].CancelOrder();
+            }
+            Object.Destroy(ring);
+            Put(fighters[i], Home + Vector3.forward * i);
+        }
+
+        Post(enemies[0], lair + Vector3.right * 2.5f, false);
+        yield return Until(() => fighters.All(unit => unit.Current == SquadOrderRunner.Order.Return || IsIdleAtHome(unit)), Thinks, () => "the enemy has come to the boss, those who were sent do not turn back: " + Describe(Tribe));
+        yield return ComeHome("Fighters called back", fighters);
         Automation.Set(UpgradeType.AutoBoss, true);
         yield return Until(() => fighters.All(unit => unit.Target == boss || unit.Target == enemies[0]), Thinks, () => "nobody goes to the boss and its neighbour: " + Describe(Tribe));
 
@@ -1642,15 +1707,6 @@ public static class RoundPlayCheck
     {
         var prefab = AssetDatabase.LoadAssetAtPath<ResourceNode>("Assets/Prefabs/Resources/ResourceWood.prefab");
         return Object.Instantiate(prefab, place + Vector3.up * prefab.transform.position.y, Quaternion.identity);
-    }
-
-    /// <summary>Moves a unit at once, its height stays.</summary>
-    private static void Put(Component unit, Vector3 place)
-    {
-        var body = unit.GetComponent<CharacterController>();
-        body.enabled = false; // it would bring the unit back
-        unit.transform.position = new Vector3(place.x, unit.transform.position.y, place.z);
-        body.enabled = true;
     }
 
     private static string Describe(IEnumerable<CharacterRoleProfile> units) => string.Join("; ", units.Select(unit =>

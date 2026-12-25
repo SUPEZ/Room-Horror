@@ -25,6 +25,7 @@ public class SquadOrderRunner : MonoBehaviour
     private const int MaxCorners = 64;
     private const float ThinkInterval = 0.4f;
     private const float StallTimeout = 6f;
+    private const float BlockedTime = 0.5f;
     private const float NextNodeRadius = 12f;
 
     public enum Order { None, Move, Gather, Attack, Return, Explore }
@@ -35,13 +36,16 @@ public class SquadOrderRunner : MonoBehaviour
     private static readonly Collider[] Seen = new Collider[32];
 
     private Character _character;
+    private CharacterController _body;
     private CharacterRoleProfile _profile;
     private CharacterPathfinder3D _path;
     private CharacterHandleWeapon _weapon;
+    private CharacterMovement _movement;
     private AIBrain _brain;
     private bool _restoreBrain;
     private Weapon _tunedWeapon;
     private Health _enemy;
+    private Health _blocker; // the nearest enemy when the unit cannot get to its own one
     private bool _onItsOwn; // the fight was started by the unit itself, not by the player
     private Vector3 _post;
     private ResourceNode _node;
@@ -64,14 +68,17 @@ public class SquadOrderRunner : MonoBehaviour
     /// <summary>Whom it attacks now, null when it does not fight.</summary>
     public Health Target => _enemy;
 
+    /// <summary>Whom it hits: its target, or the one beside it when it cannot get to the target. An ambush can close the corridor, the unit would only stand there and be beaten.</summary>
+    public Health Victim => !IsInReach(_enemy) && IsInReach(_blocker) ? _blocker : _enemy;
+
     /// <summary>The order came from Automation. Any other order takes the mark away.</summary>
     public bool IsAutomatic { get; set; }
 
     /// <summary>It was sent to this enemy, it has not started the fight itself.</summary>
     public bool IsSentTo(Health enemy) => Current == Order.Attack && !_onItsOwn && _enemy == enemy;
 
-    /// <summary>A scout on its way into the fog, when the tribe has learnt it: nobody chooses it as a target and it starts no fights.</summary>
-    public bool IsHidden => Current == Order.Explore && _profile && _profile.Role == CharacterRoleType.Scout && Upgrades.Has(UpgradeType.Stealth);
+    /// <summary>A scout on its way into the fog, or home from there with the automation, when the tribe has learnt it: nobody chooses it as a target and it starts no fights.</summary>
+    public bool IsHidden => (Current == Order.Explore || Current == Order.Return && IsAutomatic) && _profile && _profile.Role == CharacterRoleType.Scout && Upgrades.Has(UpgradeType.Stealth);
 
     /// <summary>A unit that has started a fight itself follows its enemy so far from its post.</summary>
     public float ChaseRadius => _sightRadius * 2f;
@@ -95,9 +102,11 @@ public class SquadOrderRunner : MonoBehaviour
     {
         _probe = new NavMeshPath();
         _character = GetComponent<Character>();
+        _body = GetComponent<CharacterController>();
         _profile = GetComponent<CharacterRoleProfile>();
         _path = _character.FindAbility<CharacterPathfinder3D>();
         _weapon = _character.FindAbility<CharacterHandleWeapon>();
+        _movement = _character.FindAbility<CharacterMovement>();
         _brain = GetComponent<AIBrain>();
         if (_path) _path.DistanceToWaypointThreshold = WaypointRadius;
     }
@@ -110,6 +119,16 @@ public class SquadOrderRunner : MonoBehaviour
     /// <param name="watchers">The way must not pass one of these enemies so near that it can see the unit.</param>
     public bool CanReach(Vector3 point, List<Health> watchers = null, float sight = 0f) =>
         Reachable(point, out _, out _) && (watchers == null || !IsWatched(_probe.corners, watchers, sight));
+
+    /// <summary>Metres to walk, infinity when there is no way.</summary>
+    public float WayTo(Vector3 point)
+    {
+        if (!Reachable(point, out _, out _)) return float.PositiveInfinity;
+        Vector3[] corners = _probe.corners;
+        float way = 0f;
+        for (int i = 1; i < corners.Length; i++) way += Vector3.Distance(corners[i - 1], corners[i]);
+        return way;
+    }
 
     private static bool IsWatched(Vector3[] corners, List<Health> watchers, float sight)
     {
@@ -291,7 +310,7 @@ public class SquadOrderRunner : MonoBehaviour
         if (_weapon && _weapon.CurrentWeapon) _weapon.ShootStop();
         StopPath();
         if (FogOfWar.Current) FogOfWar.Current.ForgetGoal(this);
-        _enemy = null;
+        _enemy = _blocker = null;
         _unloading = false;
     }
 
@@ -304,6 +323,8 @@ public class SquadOrderRunner : MonoBehaviour
         // The weapon is equipped after Awake and serves a directly controlled unit too.
         if (_weapon && _weapon.CurrentWeapon != _tunedWeapon) TuneWeapon();
         SkipPassedWaypoint();
+        // The enemies of an ambush stand shoulder to shoulder and close the corridor: a hidden scout goes through them.
+        _body.excludeLayers = IsHidden ? 1 << HostileLayer : 0;
 
         if (!Available)
         {
@@ -437,10 +458,8 @@ public class SquadOrderRunner : MonoBehaviour
         float left = Vector3.ProjectOnPlane(_destination - transform.position, Vector3.up).magnitude;
         if (left <= _path.DistanceToWaypointThreshold) return false;
 
-        if (Vector3.ProjectOnPlane(transform.position - _progressPosition, Vector3.up).sqrMagnitude > 0.25f)
+        if (HasMoved())
         {
-            _progressPosition = transform.position;
-            _progressTime = Time.time;
             _nextRepath = Time.time + 1f;
             return true;
         }
@@ -448,6 +467,16 @@ public class SquadOrderRunner : MonoBehaviour
         // Somebody may already stand at the destination, or a crowd blocks the doorway for a while.
         if (Time.time - _progressTime > (left < 1.5f ? 0.5f : StallTimeout)) return false;
         if (Time.time >= _nextRepath) SetPath();
+        return true;
+    }
+
+    private bool HasMoved()
+    {
+        // For two seconds after a blow the weapon holds the unit: it stands, but nobody closes its way.
+        if (_movement.MovementForbidden) _progressTime = Time.time;
+        if (Vector3.ProjectOnPlane(transform.position - _progressPosition, Vector3.up).sqrMagnitude <= 0.25f) return false;
+        _progressPosition = transform.position;
+        _progressTime = Time.time;
         return true;
     }
 
@@ -611,7 +640,7 @@ public class SquadOrderRunner : MonoBehaviour
         for (int i = 0; i < count; i++)
         {
             var health = Seen[i].GetComponentInParent<Health>();
-            if (!health || health.CurrentHealth <= 0 || IsUnseen(health) || Automation.Avoids(this, health)) continue;
+            if (IsGone(health) || Automation.Avoids(this, health)) continue;
             float distance = (health.transform.position - transform.position).sqrMagnitude;
             if (distance >= bestDistance || Physics.Linecast(transform.position, health.transform.position, 1 << WallLayer)) continue;
             if (!Reachable(health.transform.position, out _, out _)) continue;
@@ -621,22 +650,28 @@ public class SquadOrderRunner : MonoBehaviour
         return best;
     }
 
-    private static bool IsUnseen(Health unit) => unit.TryGetComponent(out SquadOrderRunner runner) && runner.IsHidden;
+    /// <summary>Nobody fights with the dead, with those asleep in the fog and with a hidden scout.</summary>
+    private static bool IsGone(Health enemy) =>
+        !enemy || !enemy.isActiveAndEnabled || enemy.CurrentHealth <= 0 || (enemy.TryGetComponent(out SquadOrderRunner runner) && runner.IsHidden);
+
+    private bool IsInReach(Health enemy) =>
+        !IsGone(enemy) && Vector3.ProjectOnPlane(enemy.transform.position - transform.position, Vector3.up).sqrMagnitude <= AttackRange * AttackRange;
 
     private void UpdateAttack()
     {
-        bool enemyIsGone = !_enemy || !_enemy.isActiveAndEnabled || _enemy.CurrentHealth <= 0 || !_weapon.CurrentWeapon || IsUnseen(_enemy);
         // A unit that has started the fight itself must not be lured away from its post.
-        if (enemyIsGone || (_onItsOwn && Vector3.Distance(_enemy.transform.position, _post) > ChaseRadius))
+        if (IsGone(_enemy) || !_weapon.CurrentWeapon || (_onItsOwn && Vector3.Distance(_enemy.transform.position, _post) > ChaseRadius))
         {
             EndFight();
             return;
         }
 
-        var direction = _enemy.transform.position - transform.position;
+        Health victim = Victim;
+        var direction = victim.transform.position - transform.position;
         direction.y = 0;
         if (direction.sqrMagnitude <= AttackRange * AttackRange)
         {
+            if (victim == _enemy) _progressTime = Time.time;
             StopPath();
             if (_weapon.WeaponAimComponent) _weapon.WeaponAimComponent.SetCurrentAim(direction.normalized, true);
             _weapon.ShootStart();
@@ -645,6 +680,9 @@ public class SquadOrderRunner : MonoBehaviour
         {
             _weapon.ShootStop();
             _nextThink = Time.time + ThinkInterval;
+            HasMoved();
+            _blocker = Time.time - _progressTime > BlockedTime ? FindEnemy() : null;
+            if (_blocker && Automation.TryTurnBack(this)) return;
             // Every unit has its own place around the enemy, otherwise they all stand in one point.
             float angle = Mathf.Abs(GetInstanceID() / 2) * 2.4f;
             Vector3 place = _enemy.transform.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (AttackRange * 0.6f);
