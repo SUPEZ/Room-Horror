@@ -447,7 +447,17 @@ public class RoundManager : MMSingleton<RoundManager>
 
         // The engine ends the level when a directly controlled unit dies. Here one death is only a loss, the round decides about the end.
         if (LevelManager.HasInstance) LevelManager.Instance.enabled = false;
+        StartCoroutine(StudyWhileClosed());
+    }
+
+    /// <summary>Things placed in this frame cut their place out of the floor in the next one. Until then a side of a table with a machine in front of it looks open.</summary>
+    private IEnumerator StudyWhileClosed()
+    {
+        yield return null;
+        yield return null;
+        if (_slot == null) yield break; // another slot is being opened
         Upgrades.Current.StudyWhileClosed();
+        SaveSoon(); // a round has already saved its slot, the pause is over in the file
     }
 
     /// <summary>The stored round cannot be built as it was. The tribe is at the base, only the round is lost.</summary>

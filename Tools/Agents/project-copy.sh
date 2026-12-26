@@ -15,6 +15,8 @@ make)
   MSYS_NO_PATHCONV=1 robocopy "$(cygpath -w "$S")" "$(cygpath -w "$U")" /E /MT:8 /R:1 /W:1 /NFL /NDL /NJH /NP \
     /XD "$SW\.git" "$SW\Temp" "$SW\Logs" "$SW\obj" "$SW\Build" "$SW\Builds" /XF ArtifactDB-lock SourceAssetDB-lock ilpp.pid > "$U.txt"
   [ $? -lt 8 ] || { echo "copying failed, see $U.txt"; exit 1; }
+  # The build graph holds the path of the project: the first build of the copy would write wrong paths of the scripts, and the scene would lose them.
+  rm -f "$U"/Library/Bee/*.dag*
   rm -f "$U.txt"; sed -i "s/^  productName: .*/  productName: $(basename "$U")/" "$U/ProjectSettings/ProjectSettings.asset"
   echo "$C" ;;
 run)
@@ -27,7 +29,7 @@ run)
   V=$(sed -n 's/^m_EditorVersion: //p' "$U/ProjectSettings/ProjectVersion.txt" | tr -d '\r'); mkdir -p "$U/Logs"; L="$U/Logs/$2.log"; T=$SECONDS
   timeout -k 5 "${3:-600}" "/c/Program Files/Unity/Hub/Editor/$V/Editor/Unity.exe" -batchmode -projectPath "$C" -executeMethod "$2" -logFile "$(cygpath -m "$L")" "${@:4}"
   R=$?; echo "exit $R after $((SECONDS-T)) s, log: $L"
-  grep -aqF "The referenced script" "$L" && echo "the copy has lost its scripts, the Editor was writing while it was made: drop it and make it again"
+  grep -aqF "The referenced script" "$L" && echo "the copy has lost its scripts: drop it and make it again"
   grep -anE "error CS[0-9]+|Exception|passed|FAILED|Aborting batchmode" "$L" | sort -u -k2 | cut -c1-260 | head -40
   exit $R ;;
 drop)

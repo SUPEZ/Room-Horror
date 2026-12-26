@@ -70,6 +70,7 @@ public static class RoundPlayCheck
         Require(Decals() == decals, "The decals of the base have changed in the same slot");
         yield return CheckDefeat();
         yield return CheckDungeonUpgrades();
+        yield return CheckOldRound();
         yield return CheckOldSlot();
         yield return CheckTribeUpgrades();
         yield return CheckUnknownRecords();
@@ -96,14 +97,18 @@ public static class RoundPlayCheck
 
     // ===== Generator =====
 
+    /// <summary>Perks nobody has to learn.</summary>
+    private const RoundPerks EveryRound = RoundPerks.Buildings | RoundPerks.RealAmbushes;
+
     private static void CheckLayouts()
     {
         var baseCells = new RectInt(-4, -4, 9, 9);
         var bossDoors = new Dictionary<Vector2Int, int>();
+        int wanted = 0, hidden = 0, pits = 0;
         for (int seed = 0; seed < 600; seed++)
         {
             int length = RoundLayout.MinLength + seed % (RoundLayout.MaxLength - RoundLayout.MinLength + 1);
-            var layout = RoundLayout.Generate(seed, baseCells, new Vector2Int(4, 0), Vector2Int.right, length, seed % 2 == 0 ? RoundPerks.Blueprint : RoundPerks.None);
+            var layout = RoundLayout.Generate(seed, baseCells, new Vector2Int(4, 0), Vector2Int.right, length, EveryRound | (seed % 2 == 0 ? RoundPerks.Blueprint : RoundPerks.None));
             Require(layout == null || layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Blueprint) == (seed % 2 == 0), $"Seed {seed}: a blueprint room is needed only while there is something to find");
             Require(layout != null, $"No layout for seed {seed}, length {length}");
             Require(layout.Path.Count == length, $"Seed {seed}: the way to the boss is {layout.Path.Count} cells instead of {length}");
@@ -111,28 +116,125 @@ public static class RoundPlayCheck
             Require(layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Enemies) && layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Resources),
                 $"Seed {seed}: enemy and resource rooms are required");
             Require(layout.DeadEnds.Count > 0, $"Seed {seed}: no dead ends");
-            var ambushes = layout.Ambushes.Select(cell => layout.Path.IndexOf(cell)).ToList();
-            Require(ambushes.All(place => place >= 24 && place < length - 8) && (length < 40 || ambushes.Count > 0), $"Seed {seed}: ambushes on the cells {string.Join(", ", ambushes)} of {length}");
+            CheckAmbushes(layout, $"Seed {seed}, length {length}");
             var bossDoor = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Outward;
             bossDoors[bossDoor] = bossDoors.TryGetValue(bossDoor, out int times) ? times + 1 : 1;
 
             var taken = new HashSet<Vector2Int>(layout.Corridor);
             Require(taken.Count == layout.Corridor.Count, $"Seed {seed}: the corridor crosses itself");
             foreach (var cell in layout.Rooms.SelectMany(room => room.AllCells)) Require(taken.Add(cell), $"Seed {seed}: two parts of the round share the cell {cell}");
+            foreach (var cell in layout.Rooms.Where(room => room.Kind == RoundLayout.RoomKind.Hangar).SelectMany(room => room.Missing)) Require(taken.Add(cell), $"Seed {seed}: the column {cell} stands in another part of the round");
             Require(!taken.Any(baseCells.Contains), $"Seed {seed}: the round goes through the base");
+
+            wanted += length < 60 ? 1 : length < 110 ? 2 : 3;
+            hidden += CheckBuildings(layout, $"Seed {seed}, length {length}");
+            pits += layout.Pits.Count(pit => !layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Hangar && room.Contains(pit)));
         }
-        Debug.Log("[RoundPlayCheck] sides of the boss door: " + string.Join(", ", bossDoors.Select(side => $"{side.Key} {side.Value}")));
+        Debug.Log($"[RoundPlayCheck] {hidden} hidden rooms of {wanted}, {pits} pits outside of hangars, sides of the boss door: " + string.Join(", ", bossDoors.Select(side => $"{side.Key} {side.Value}")));
         Require(bossDoors.Count == 4, "The boss door must be possible on any side");
+        Require(hidden <= wanted && hidden > wanted * 0.95f, $"Only now and then there is no place for a hidden room, {hidden} of {wanted} have one");
+        Require(pits > 0, "Rooms without a hangar must have pits too");
+    }
+
+    /// <summary>The first one is 24–29 cells away, the next ones after 16–25, none in the last 8. Nobody waits within 6 cells of a hangar, only there the corridor is quiet for longer.</summary>
+    private static void CheckAmbushes(RoundLayout layout, string where)
+    {
+        List<int> places = layout.Ambushes.Select(cell => layout.Path.IndexOf(cell)).ToList();
+        var hangars = layout.Rooms.Where(room => room.Kind == RoundLayout.RoomKind.Hangar).Select(room => (from: layout.Path.IndexOf(room.Door) - 6, to: layout.Path.IndexOf(room.Exit) + 6)).ToList();
+        string found = $"{where}: ambushes on the cells {string.Join(", ", places)}, hangars on {string.Join(", ", hangars)}";
+        bool IsAtHangar(int step) => hangars.Any(hangar => step >= hangar.from && step <= hangar.to);
+        // An ambush that fell on a hangar is not built, but the next one is counted from its place.
+        bool Reaches(int from, Func<int, bool> isStop) => Enumerable.Range(from + 16, 10).Any(step => isStop(step) || IsAtHangar(step) && Reaches(step, isStop));
+        int end = layout.Path.Count - 8, last = 4;
+        foreach (int place in places)
+        {
+            Require(place >= 24 && place < end && !IsAtHangar(place) && Reaches(last, step => step == place), found);
+            last = place;
+        }
+        Require(Reaches(last, step => step >= end), found);
+    }
+
+    /// <summary>Hangars, pits and hidden rooms of a new round.</summary>
+    /// <returns>How many hidden rooms it has.</returns>
+    private static int CheckBuildings(RoundLayout layout, string where)
+    {
+        int length = layout.Path.Count;
+        Dictionary<Vector2Int, int> steps = Steps(layout, layout.Path[0]);
+        Require(steps.TryGetValue(layout.Path[length - 1], out int way) && way == length - 1, $"{where}: the shortest way to the boss is {way + 1} cells");
+        Require(layout.Corridor.All(steps.ContainsKey) && !layout.Path.Any(layout.Pits.Contains), $"{where}: a pit lies on the way");
+
+        int hangars = 0, hidden = 0;
+        for (int i = 0; i < layout.Rooms.Count; i++)
+        {
+            RoundLayout.Room room = layout.Rooms[i];
+            string what = $"{where}: the {room.Kind} room {room.Cells}";
+            List<Vector2Int> cells = room.AllCells.ToList(), pits = cells.Where(layout.Pits.Contains).ToList();
+            if (room.Kind == RoundLayout.RoomKind.Hidden)
+            {
+                hidden++;
+                Require(!cells.Any(steps.ContainsKey) && pits.Count == 0, $"{what} is open before its wall is broken");
+                Require(cells.Count - 1 >= 4 && cells.Count - 1 <= 9 && layout.Corridor.Contains(room.Door + room.Outward), $"{what} must have 2×2 to 3×3 cells behind the corridor");
+                Require(!layout.Lamps.Any(lamp => lamp.Cell == room.Door + room.Outward && lamp.Wall == -room.Outward), $"{what} has a lamp on its fragile wall");
+                layout.OpenHidden(i);
+                continue;
+            }
+
+            Require(cells.All(cell => steps.ContainsKey(cell) != layout.Pits.Contains(cell)), $"{what} has a place nobody can walk to");
+            Require(pits.All(pit => pits.Count(other => (other - pit).sqrMagnitude <= 2) <= 2), $"{what} has a pit of more than two cells");
+            if (room.Kind != RoundLayout.RoomKind.Hangar)
+            {
+                Require(pits.Count == 0 || room.IsGuarded && Mathf.Min(room.Cells.width, room.Cells.height) >= 4, $"{what} must have no pits");
+                continue;
+            }
+
+            hangars++;
+            int narrow = Mathf.Min(room.Cells.width, room.Cells.height), wide = Mathf.Max(room.Cells.width, room.Cells.height), enter = layout.Path.IndexOf(room.Door);
+            Require(narrow >= 6 && wide >= 7 && wide <= 11 && narrow * wide <= 99, $"{what} has a wrong size");
+            Require(room.ExitOutward == -room.Outward && enter > 0 && layout.Path.IndexOf(room.Exit) > enter, $"{what} must lie on the main way, in on one side and out on the opposite one");
+            Require(room.Missing.Count >= 1 && room.Missing.Count <= 8 && pits.Count >= 2 && pits.Count <= 8, $"{what} has {room.Missing.Count} cells of columns and {pits.Count} of pits");
+            Require(room.Posts.Count >= 2 && room.Posts.Count <= 3 && room.Posts.All(steps.ContainsKey), $"{what} has enemies at {string.Join(", ", room.Posts)}");
+            Require(room.Stock.Count >= 4 && room.Stock.Count <= 6 && room.Stock.Distinct().Count() == room.Stock.Count && room.Stock.All(steps.ContainsKey) && !room.Stock.Any(layout.Path.Contains),
+                $"{what} must have 3 to 5 resources and a cache beside the main way: {string.Join(", ", room.Stock)}");
+        }
+        Require(hangars == (length < 30 ? 0 : length < 75 ? 1 : length < 120 ? 2 : 3), $"{where}: {hangars} hangars");
+        Require(hidden <= (length < 60 ? 1 : length < 110 ? 2 : 3), $"{where}: {hidden} hidden rooms");
+        steps = Steps(layout, layout.Path[0]);
+        Require(layout.Rooms.Where(room => room.Kind == RoundLayout.RoomKind.Hidden).SelectMany(room => room.AllCells).All(steps.ContainsKey), $"{where}: a hidden room stays closed without its wall");
+        return hidden;
+    }
+
+    /// <summary>All cells one can walk to and how far they are.</summary>
+    private static Dictionary<Vector2Int, int> Steps(RoundLayout layout, Vector2Int from)
+    {
+        var pits = new HashSet<Vector2Int>(layout.Pits);
+        var steps = new Dictionary<Vector2Int, int> { [from] = 0 };
+        var queue = new Queue<Vector2Int>(steps.Keys);
+        while (queue.Count > 0)
+        {
+            Vector2Int cell = queue.Dequeue();
+            foreach (Vector2Int next in RoundLayout.Directions.Select(step => cell + step))
+                if (!pits.Contains(next) && !steps.ContainsKey(next) && layout.AreLinked(cell, next))
+                {
+                    steps.Add(next, steps[cell] + 1);
+                    queue.Enqueue(next);
+                }
+        }
+        return steps;
+    }
+
+    private static RoundLayout PlanOf(int seed, Vector2Int exit, int length, RoundPerks perks)
+    {
+        RectInt cells = Generator.BaseCells;
+        return RoundLayout.Generate(seed, cells, cells.min + cells.size / 2 + exit * (cells.width / 2), exit, length, perks);
     }
 
     /// <summary>The next round of 20 cells gets the first plan that fits: the game takes its seed from the same chance.</summary>
-    private static void ChooseShortRound(Vector2Int exit, RoundPerks perks, Func<RoundLayout, bool> fits)
+    private static void ChooseShortRound(Vector2Int exit, Func<RoundLayout, bool> fits)
     {
-        RectInt cells = Generator.BaseCells;
         int chance = Enumerable.Range(0, 5000).First(i =>
         {
             UnityEngine.Random.InitState(i);
-            return fits(RoundLayout.Generate(UnityEngine.Random.Range(int.MinValue, int.MaxValue), cells, cells.min + cells.size / 2 + exit * (cells.width / 2), exit, RoundLayout.MinLength, perks));
+            return fits(PlanOf(UnityEngine.Random.Range(int.MinValue, int.MaxValue), exit, RoundLayout.MinLength, StagedDungeonGenerationManager.NextPerks));
         });
         UnityEngine.Random.InitState(chance);
     }
@@ -151,22 +253,25 @@ public static class RoundPlayCheck
         yield return Built(RoundManager.RoundState.Running, $"round {distance} {side} was not built");
         yield return Wait(1f);
 
-        // Every room must be reachable, doorways included.
+        // Every room must be reachable, doorways included. Hidden ones wait for a scientist and a warrior.
         var path = new NavMeshPath();
-        foreach (var room in Generator.Layout.Rooms)
+        foreach (var room in Generator.Layout.Rooms.Where(room => room.Kind != RoundLayout.RoomKind.Hidden))
         {
             Vector3 center = Generator.CellToWorld(room.Center);
             Require(NavMesh.SamplePosition(center, out var end, 4f, NavMesh.AllAreas) && NavMesh.SamplePosition(Tribe[0].transform.position, out var start, 3f, NavMesh.AllAreas)
                 && NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete, $"{room.Kind} room has no way to the base");
         }
 
-        int expected = Generator.Layout.Rooms.Count(room => room.IsGuarded) * RoundManager.EnemiesPerRoom(distance)
-            + Generator.Layout.Ambushes.Count * Mathf.Max(1, RoundManager.EnemiesPerRoom(distance) - 1) + 1;
+        int expected = EnemiesOf(Generator.Layout, distance);
         Require(rounds.Boss != null && rounds.EnemiesLeft == expected, $"{rounds.EnemiesLeft} enemies instead of {expected}");
         Require(!rounds.Boss.gameObject.activeSelf, "The boss must sleep in the fog");
         Posts.Clear();
         foreach (Health enemy in AllEnemies) Posts.Add(enemy, enemy.transform.position);
     }
+
+    /// <summary>In guarded rooms, at the posts of the hangars, in ambushes, and the boss.</summary>
+    private static int EnemiesOf(RoundLayout layout, int distance) => (layout.Rooms.Count(room => room.IsGuarded) + layout.Rooms.Sum(room => room.Posts.Count)) * RoundManager.EnemiesPerRoom(distance)
+        + layout.Ambushes.Count * Mathf.Max(1, RoundManager.EnemiesPerRoom(distance) - 1) + 1;
 
     /// <summary>Where the enemies of the last round stood in the beginning.</summary>
     private static readonly Dictionary<Health, Vector3> Posts = new Dictionary<Health, Vector3>();
@@ -338,11 +443,12 @@ public static class RoundPlayCheck
         Debug.Log($"[RoundPlayCheck] placing works, {BaseBuilding.All.Count} things at the base");
     }
 
+    /// <summary>It touches nothing: a machine is stronger beside another one.</summary>
     private static Vector2Int FreeCell(int size)
     {
         for (int y = 0; y < BaseGrid.Size.y; y++)
             for (int x = 0; x < BaseGrid.Size.x; x++)
-                if (BaseGrid.Check(new Vector2Int(x, y), size) == BaseGrid.Place.Free) return new Vector2Int(x, y);
+                if (BaseGrid.Check(new Vector2Int(x, y), size) == BaseGrid.Place.Free && !BaseBuilding.All.Any(other => BaseBuilding.Touch(other.Cells, new RectInt(x, y, size, size)))) return new Vector2Int(x, y);
         throw new InvalidOperationException("No free place at the base");
     }
 
@@ -593,20 +699,23 @@ public static class RoundPlayCheck
     {
         const RoundPerks All = RoundPerks.Blueprint | RoundPerks.IronVein | RoundPerks.ExtraStorage | RoundPerks.Captive | RoundPerks.QuietHalls;
         int[] lengths = { 20, 30, 60, 100, 150 };
+        // Rounds of older slots first, then those of today.
+        foreach (RoundPerks always in new[] { RoundPerks.None, EveryRound })
         for (int i = 0; i < lengths.Length; i++)
         {
             uint plainPrint = 0, blueprintPrint = 0;
             for (int seed = 0; seed < 30; seed++)
             {
-                string where = $"Seed {seed}, length {lengths[i]}";
+                string where = $"Seed {seed}, length {lengths[i]}, {always}";
                 RoundLayout Plan(RoundPerks perks)
                 {
-                    var plan = RoundLayout.Generate(seed, new RectInt(-4, -4, 9, 9), new Vector2Int(4, 0), Vector2Int.right, lengths[i], perks);
+                    var plan = RoundLayout.Generate(seed, new RectInt(-4, -4, 9, 9), new Vector2Int(4, 0), Vector2Int.right, lengths[i], perks | always);
                     Require(plan != null, $"{where}: no plan with {perks}");
                     return plan;
                 }
 
                 RoundLayout plain = Plan(RoundPerks.None), storage = Plan(RoundPerks.ExtraStorage), captive = Plan(RoundPerks.Captive), iron = Plan(RoundPerks.IronVein), all = Plan(All);
+                CheckAmbushes(plain, where);
                 plainPrint = plainPrint * 31 + PrintOf(plain);
                 blueprintPrint = blueprintPrint * 31 + PrintOf(Plan(RoundPerks.Blueprint));
 
@@ -618,8 +727,36 @@ public static class RoundPlayCheck
                 Require(Count(captive, RoundLayout.RoomKind.Captive) > 0 && (!captive.Path.SequenceEqual(plain.Path) || Count(captive, RoundLayout.RoomKind.Captive) == Mathf.Max(1, captives)), $"{where}: a captive is added only when there is none");
                 Require(HasIron(all) && Count(all, RoundLayout.RoomKind.Storage) > 0 && Count(all, RoundLayout.RoomKind.Captive) > 0 && Count(all, RoundLayout.RoomKind.Blueprint) == 1 && all.Path.Count == lengths[i], $"{where}: all perks at once do not give everything");
             }
-            Require(plainPrint == OldPlans[i * 2] && blueprintPrint == OldPlans[i * 2 + 1], $"Plans of {lengths[i]} cells have changed ({plainPrint}, {blueprintPrint}), unfinished rounds of the slots cannot be built again");
+            if (always == RoundPerks.None) Require(plainPrint == OldPlans[i * 2] && blueprintPrint == OldPlans[i * 2 + 1], $"Plans of {lengths[i]} cells have changed ({plainPrint}, {blueprintPrint}), unfinished rounds of the slots cannot be built again");
         }
+    }
+
+    /// <summary>A round of a slot from before the halls and the perks: 60 cells to the east, the third enemy is dead, three units are left in the first resource.</summary>
+    private const string OldRound = "\"Distance\":60,\"Exit\":1,\"Seed\":7,\"WithBlueprint\":true,\"Plan\":-1654418607,\"Killed\":[2],\"Left\":[3]";
+
+    /// <summary>A round the game has started with quiet halls and hangars before it had RealAmbushes. The game itself closes it when its plan has changed.</summary>
+    private const string QuietRound = "\"Distance\":150,\"Exit\":2,\"Seed\":1479929430,\"Perks\":766,\"Conditions\":2,\"Plan\":1849591841";
+
+    private static IEnumerator OpenRound(string round)
+    {
+        SaveSlot.Flush();
+        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Squad\":[" + (int)CharacterRoleType.Worker + "],\"Round\":{" + round + "}}");
+        SaveSlot.Open(CheckSlot, false);
+        yield return ReloadScene(RoundManager.RoundState.Running);
+    }
+
+    /// <summary>Both are built as they were, the older one without hangars, pits and fragile walls.</summary>
+    private static IEnumerator CheckOldRound()
+    {
+        yield return OpenRound(QuietRound);
+        Require((int)Generator.Perks == 766 && Count(Generator.Layout, RoundLayout.RoomKind.Hangar) == 3, $"The started round has {Generator.Perks} and another plan");
+
+        yield return OpenRound(OldRound);
+        RoundLayout layout = Generator.Layout;
+        Require(Generator.Perks == RoundPerks.Blueprint && PrintOf(layout) == PrintOf(PlanOf(7, Vector2Int.right, 60, RoundPerks.Blueprint)), $"The round of an old slot has another plan, its perks: {Generator.Perks}");
+        Require(Count(layout, RoundLayout.RoomKind.Hangar) + Count(layout, RoundLayout.RoomKind.Hidden) + layout.Pits.Count == 0 && !Object.FindFirstObjectByType<FragileWall>(FindObjectsInactive.Include), "The round of an old slot has hangars, pits or fragile walls");
+        Require(RoundManager.Instance.EnemiesLeft == EnemiesOf(layout, 60) - 1 && AllEnemies.Count() == RoundManager.Instance.EnemiesLeft, $"{RoundManager.Instance.EnemiesLeft} enemies instead of {EnemiesOf(layout, 60) - 1}");
+        Require(Object.FindFirstObjectByType<RoundContents>().Left[0] == 3, "The resources of an old round have come back: " + Nodes());
     }
 
     /// <summary>What the last action has added to the scholarship.</summary>
@@ -630,8 +767,11 @@ public static class RoundPlayCheck
         return SaveSlot.Current.Scholarship - before;
     }
 
-    /// <summary>48 levels, a point each: as much as the whole tree costs.</summary>
-    private const int WholeTree = 38409;
+    /// <summary>52 levels, a point each: as much as the whole tree costs.</summary>
+    private const int WholeTree = 56420;
+
+    /// <summary>A round with the nodes of the dungeon this check learns, and nothing left to find.</summary>
+    private const RoundPerks AllLearnt = RoundPerks.IronVein | RoundPerks.ExtraStorage | RoundPerks.Captive | RoundPerks.QuietHalls | RoundPerks.RichBoss | RoundPerks.RichVeins | RoundPerks.OldMap | EveryRound;
 
     /// <summary>What the tribe finds gives scholarship only for those who walk along the walls of a running round.</summary>
     private static IEnumerator LetExplore(int scientists)
@@ -668,7 +808,9 @@ public static class RoundPlayCheck
         Require(seen.Contains(text), $"There is no message with '{text}': {seen}");
     }
 
-    private static RoundFind FindOf(RoundFind.Kind kind) => Object.FindObjectsByType<RoundFind>(FindObjectsInactive.Include, FindObjectsSortMode.None).First(find => find.Type == kind);
+    /// <summary>Not behind a fragile wall: nobody guards a captive there.</summary>
+    private static RoundFind FindOf(RoundFind.Kind kind) => Object.FindObjectsByType<RoundFind>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+        .First(find => find.Type == kind && !Generator.Layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Hidden && room.Contains(FogOfWar.Current.CellOf(find.transform.position))));
 
     /// <summary>Scholarship for what has really happened, a round that does not see upgrades learnt in the middle, and the next one with all of them.</summary>
     private static IEnumerator CheckDungeonUpgrades()
@@ -678,7 +820,7 @@ public static class RoundPlayCheck
         for (int i = 0; i < 2; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
 
         yield return BuildRound(RoundLayout.MinLength, CorridorSide.East);
-        Require(Generator.Perks == RoundPerks.Blueprint, $"Nothing is learnt, but the round has {Generator.Perks}");
+        Require(Generator.Perks == (RoundPerks.Blueprint | EveryRound), $"Nothing is learnt, but the round has {Generator.Perks}");
         RequireStudies(2, 0);
         yield return LetExplore(2);
         RequireStudies(2, 2);
@@ -703,12 +845,9 @@ public static class RoundPlayCheck
         yield return Wait(0.2f);
         Require(fog.IsOpen(path[7]) && FogOfWar.SightOf(CharacterRoleType.Scout) == 7 && FogOfWar.SightOf(CharacterRoleType.Worker) == 3, "The scout must see 7 cells without a step");
 
-        // The same round in a slot from the time before the perks.
+        // The round that has begun stays as it was.
         RoundManager.Instance.SaveProgress();
-        SaveSlot.Flush();
-        string file = File.ReadAllText(SlotFile);
-        Require(file.Contains("\"Perks\": 1,") && file.Contains("\"WithBlueprint\": false"), "The perks of the round are not in the slot");
-        File.WriteAllText(SlotFile, file.Replace("\"Perks\": 1,", "").Replace("\"WithBlueprint\": false", "\"WithBlueprint\": true"));
+        Require(Stored().Round.Perks == Generator.Perks, "The perks of the round are not in the slot");
         float bossHealth = RoundManager.Instance.Boss.MaximumHealth;
         uint print = PrintOf(Generator.Layout);
         string nodes = Nodes(), counters = Counters(SaveSlot.Current);
@@ -716,7 +855,7 @@ public static class RoundPlayCheck
         SaveSlot.Open(CheckSlot, false);
         yield return ReloadScene(RoundManager.RoundState.Running);
         yield return Wait(0.5f);
-        Require(Generator.Perks == RoundPerks.Blueprint && PrintOf(Generator.Layout) == print && Nodes() == nodes && RoundManager.Instance.Boss.MaximumHealth == bossHealth, $"The round has changed after learning and loading: {Generator.Perks}, '{nodes}', now '{Nodes()}'");
+        Require(Generator.Perks == (RoundPerks.Blueprint | EveryRound) && PrintOf(Generator.Layout) == print && Nodes() == nodes && RoundManager.Instance.Boss.MaximumHealth == bossHealth, $"The round has changed after learning and loading: {Generator.Perks}, '{nodes}', now '{Nodes()}'");
         Require(SaveSlot.Current.Scholarship == scholarship && Counters(SaveSlot.Current) == counters, $"Loading has given {SaveSlot.Current.Scholarship - scholarship} scholarship, '{counters}' became '{Counters(SaveSlot.Current)}'");
         yield return LetExplore(2);
         KillBoss(80, 20);
@@ -728,17 +867,17 @@ public static class RoundPlayCheck
         RequireStudies(7, 0);
         var window = Object.FindFirstObjectByType<RoundWindow>();
         window.GetComponentInChildren<Slider>().value = RoundLayout.MinLength;
-        string reward = Loc.F("За босса: {0}", new Price(160));
+        string reward = Loc.F("За босса: {0}, душ: {1}", new Price(160), 1);
         yield return Until(() => window.GetComponentsInChildren<TMPro.TMP_Text>().Any(text => text.text.Contains(reward)), 5f, "the window does not promise the doubled reward");
 
         scholarship = SaveSlot.Current.Scholarship;
         counters = Counters(SaveSlot.Current).Substring(1); // without the number of rounds
         // A room so near that the old map shows it.
-        ChooseShortRound(Vector2Int.left, (RoundPerks)254, layout => layout.Rooms.Any(room => room.Depth < 8));
+        ChooseShortRound(Vector2Int.left, layout => layout.Rooms.Any(room => room.Depth < 8));
         yield return BuildRound(RoundLayout.MinLength, CorridorSide.West);
         fog = FogOfWar.Current;
         path = Generator.Layout.Path;
-        Require(Generator.Perks == (RoundPerks)254, $"The next round has only {Generator.Perks}");
+        Require(Generator.Perks == AllLearnt, $"The next round has only {Generator.Perks}");
         Require(HasIron(Generator.Layout) && Count(Generator.Layout, RoundLayout.RoomKind.Storage) > 0 && Count(Generator.Layout, RoundLayout.RoomKind.Captive) > 0, "The round has no iron, storage or captive");
         Require(RoundManager.Instance.Boss.MaximumHealth == Mathf.Round(bossHealth * 1.3f), $"The boss has {RoundManager.Instance.Boss.MaximumHealth} health, before the upgrade {bossHealth}");
         ResourceNode[] places = Object.FindObjectsByType<ResourceNode>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -756,7 +895,7 @@ public static class RoundPlayCheck
         SaveSlot.Open(CheckSlot, false);
         yield return ReloadScene(RoundManager.RoundState.Running);
         yield return Wait(0.5f);
-        Require(Generator.Perks == (RoundPerks)254 && PrintOf(Generator.Layout) == print && Nodes() == nodes && RoundManager.Instance.Boss.MaximumHealth == bossHealth, $"The round with perks has changed after loading: '{nodes}', now '{Nodes()}'");
+        Require(Generator.Perks == AllLearnt && PrintOf(Generator.Layout) == print && Nodes() == nodes && RoundManager.Instance.Boss.MaximumHealth == bossHealth, $"The round with perks has changed after loading: '{nodes}', now '{Nodes()}'");
         Require(SaveSlot.Current.Scholarship == scholarship, "Loading has given scholarship");
 
         RoundFind captive = FindOf(RoundFind.Kind.Captive);
@@ -813,7 +952,7 @@ public static class RoundPlayCheck
     {
         var master = DungeonMaster.Current;
         CharacterRoleProfile worker = Tribe[0], warrior = Tribe[1];
-        RequireStats(worker, "Worker 100 health, 6/16 m/s, 11 damage, 30 cargo, x1");
+        RequireStats(worker, "Worker 100 health, 6/16 m/s, 11.2 damage, 30 cargo, x1");
         RequireStats(warrior, "Warrior 100 health, 6/16 m/s, 28 damage");
         Require(Studied(Upgrades.Current.StudyFind) == 0 && Upgrades.Current.Points == 0, "Nobody studies without scientists");
         foreach (var type in Price.Types) CollectedResourcesManager.Instance.AddResource(type, 5000);
@@ -850,16 +989,16 @@ public static class RoundPlayCheck
         // At once: the base heals the wounded.
         Require(worker.Character.CharacterHealth.CurrentHealth == 70f && dying.Character.CharacterHealth.CurrentHealth == 0f, "A wounded one gets the same health, a dying one gets nothing");
         yield return InFile(slot => slot.Upgrades.Contains(nameof(UpgradeType.DenseCardboard)), "The upgrade is not in the slot");
-        RequireStats(worker, "Worker 120 health, 6/16 m/s, 11 damage, 30 cargo, x1");
+        RequireStats(worker, "Worker 120 health, 6/16 m/s, 11.2 damage, 30 cargo, x1");
         RequireRefused(UpgradeType.DenseCardboard, "it is already learnt");
         yield return Until(() => Tribe.Count == 2, 20f, "the dead worker stays in the tribe");
 
-        Require(Upgrades.Current.ProgressOf(40) == (1, 0, 44) && Upgrades.Current.ProgressOf(WholeTree - 1).level == 47 && Upgrades.Current.Tree.Nodes.Sum(node => node.Points) == 48,
-            $"Every level must cost 10 % more, the tree 48 points: {Upgrades.Current.ProgressOf(40)}, {Upgrades.Current.ProgressOf(WholeTree - 1)}, {Upgrades.Current.Tree.Nodes.Sum(node => node.Points)}");
+        Require(Upgrades.Current.ProgressOf(40) == (1, 0, 44) && Upgrades.Current.ProgressOf(WholeTree - 1).level == 51 && Upgrades.Current.Tree.Nodes.Sum(node => node.Points) == 52,
+            $"Every level must cost 10 % more, the tree 52 points: {Upgrades.Current.ProgressOf(40)}, {Upgrades.Current.ProgressOf(WholeTree - 1)}, {Upgrades.Current.Tree.Nodes.Sum(node => node.Points)}");
         SaveSlot.Current.Scholarship = WholeTree;
-        Require(Upgrades.Current.Points == 47, $"{Upgrades.Current.Points} points instead of 47");
+        Require(Upgrades.Current.Points == 51, $"{Upgrades.Current.Points} points instead of 51");
         foreach (var type in new[] { UpgradeType.StrongHands, UpgradeType.QuickHands, UpgradeType.WarriorTraining, UpgradeType.ScoutSight, UpgradeType.LightSoles }) Learn(type);
-        RequireStats(worker, "Worker 120 health, 6.6/17.6 m/s, 11 damage, 40 cargo, x1.3");
+        RequireStats(worker, "Worker 120 health, 6.6/17.6 m/s, 11.2 damage, 40 cargo, x1.3");
         RequireStats(warrior, "Warrior 120 health, 6.6/17.6 m/s, 34 damage");
         yield return CheckHealing(worker, warrior, Listed);
         yield return CheckMachineUpgrades(worker, warrior, Listed);
@@ -887,7 +1026,7 @@ public static class RoundPlayCheck
         int before = Cardboard;
         Require(master.TryMakeTribesman(CharacterRoleType.Guard) && master.TryMakeTribesman(CharacterRoleType.Medic) && Cardboard == before - 180, "A guard and a medic cost 90 each");
         CharacterRoleProfile guard = Tribe[2], medic = Tribe[3];
-        RequireStats(guard, "Guard 220 health, 5.5/14.3 m/s, 17 damage");
+        RequireStats(guard, "Guard 220 health, 5.5/14.3 m/s, 16.8 damage");
         RequireStats(medic, "Medic 120 health, 6.6/17.6 m/s, 7 damage");
 
         // Nobody may move or fight while the healing is measured.
@@ -945,7 +1084,7 @@ public static class RoundPlayCheck
     private static IEnumerator CheckMachineUpgrades(CharacterRoleProfile worker, CharacterRoleProfile warrior, Func<int, int, string, IEnumerator> listed)
     {
         var master = DungeonMaster.Current;
-        ChooseShortRound(Vector2Int.right, RoundPerks.Blueprint, layout => layout != null);
+        ChooseShortRound(Vector2Int.right, layout => layout != null);
         yield return BuildRound(RoundLayout.MinLength, CorridorSide.East); // scientists explore only in a round
         Learn(UpgradeType.Thrift);
         Price price = master.MachinePrice(MachineType.Press);
@@ -960,7 +1099,7 @@ public static class RoundPlayCheck
 
         Learn(UpgradeType.BetterPress);
         Learn(UpgradeType.BetterGrinder);
-        RequireStats(worker, "Worker 120 health, 6.6/17.6 m/s, 13 damage, 45 cargo, x1.3");
+        RequireStats(worker, "Worker 120 health, 6.6/17.6 m/s, 12.8 damage, 45 cargo, x1.3");
         RequireStats(warrior, "Warrior 120 health, 6.6/17.6 m/s, 38 damage");
         yield return listed(1, 2, Loc.F("+{0} к грузу рабочих", 15));
         Learn(UpgradeType.Conveyor);
@@ -973,7 +1112,7 @@ public static class RoundPlayCheck
         master.Learn(MachineType.Laminator);
         Require(master.NextUnknown == null, "All blueprints are found");
         foreach (var machine in new[] { MachineType.Laminator, MachineType.Conveyor, MachineType.Microscope }) Require(master.TryBuildMachine(machine, FreeCell(2)), $"{machine} was not built");
-        RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 13 damage, 45 cargo, x1.45");
+        RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 12.8 damage, 45 cargo, x1.45");
         yield return RequireFind(85, "The microscope must give 20 % more");
         SaveSlot.Current.Scholarship = WholeTree;
 
@@ -985,7 +1124,7 @@ public static class RoundPlayCheck
         yield return listed(1, 6, Loc.F("уровень {0} из {1}", 3, 4));
         Require(master.TryUpgradeMachine(MachineType.Press) && !master.TryUpgradeMachine(MachineType.Press), "The press must grow to level 4 and no more");
         yield return listed(1, 6, Loc.F("+{0} к грузу рабочих", 60));
-        RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 13 damage, 90 cargo, x1.45");
+        RequireStats(worker, "Worker 150 health, 6.6/17.6 m/s, 12.8 damage, 90 cargo, x1.45");
 
         // The work itself is faster, not only the number: two cycles beside a real resource.
         Vector3 place = BaseGrid.ToWorld(FreeCell(2), 2);
@@ -1035,7 +1174,7 @@ public static class RoundPlayCheck
     private static IEnumerator CheckUnknownRecords()
     {
         SaveSlot.Flush();
-        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Machines\":[1,0,0,0,0,0,2],\"Blueprints\":[1,9],\"Upgrades\":[\"DenseCardboard\",\"Чужой\",\"AutomationPanel\",\"AutoGather\",\"AutoFight\",\"AutoBoss\"],\"Names\":[\"Первый\",\"Чужой\",\"Третий\"],\"Squad\":["
+        File.WriteAllText(SlotFile, "{\"BaseSeed\":12345,\"Machines\":[1,0,0,0,0,0,2],\"Blueprints\":[1,9],\"Upgrades\":[\"DenseCardboard\",\"Чужой\",\"AutomationPanel\",\"AutoGather\",\"AutoFight\",\"AutoBoss\",\"AutoHeal\",\"AutoRound\"],\"Names\":[\"Первый\",\"Чужой\",\"Третий\"],\"Squad\":["
             + (int)CharacterRoleType.Worker + ",99," + (int)CharacterRoleType.Warrior + "]}");
         var warnings = new List<string>();
         Application.LogCallback listen = (text, _, type) => { if (type == LogType.Warning && text.Contains("Unknown records")) warnings.Add(text); };
@@ -1087,7 +1226,7 @@ public static class RoundPlayCheck
     private static string Groups => string.Join(", ", new[] { CharacterRoleType.Worker, CharacterRoleType.Warrior, CharacterRoleType.Guard, CharacterRoleType.Scientist }
         .Select(GroupOf).Select(group => $"{group.Role} {group.Work}{(group.Flees ? " flees" : "")}"));
 
-    private const string DefaultGroups = "Worker AnyResource, Warrior ExceptBoss flees, Guard ExceptBoss flees, Scientist AtTable";
+    private const string DefaultGroups = "Worker AnyResource, Warrior ExceptBoss flees, Guard ExceptBoss flees, Scientist AtTable flees";
 
     private static void AllowBoss(bool isAllowed)
     {
@@ -1105,16 +1244,17 @@ public static class RoundPlayCheck
 
     private static bool IsIdleAtHome(SquadOrderRunner unit) => unit.Current == SquadOrderRunner.Order.None && RoundManager.Instance.IsAtBase(unit.GetComponent<CharacterRoleProfile>());
 
-    /// <summary>Several thoughts of the automation leave these units without an order where they stand.</summary>
+    /// <summary>Several thoughts of the automation leave these units without an order: in the dungeon they stand still, at the base they stroll but do not leave it.</summary>
     private static IEnumerator StayIdle(string why, params SquadOrderRunner[] units)
     {
         Vector3[] places = null;
+        bool[] stroll = units.Select(IsIdleAtHome).ToArray();
         float start = Time.time;
         while (Time.time < start + Thinks)
         {
             Require(units.All(unit => unit.Current == SquadOrderRunner.Order.None), $"{why}, but somebody has got an order: " + Describe(Tribe));
             if (places == null && Time.time > start + 0.5f) places = units.Select(unit => unit.transform.position).ToArray(); // a runner needs some steps to stop
-            float moved = places == null ? 0f : units.Select((unit, i) => Flat(unit.transform.position - places[i])).Max();
+            float moved = places == null ? 0f : units.Select((unit, i) => stroll[i] && IsIdleAtHome(unit) ? 0f : Flat(unit.transform.position - places[i])).Max();
             Require(moved < 0.5f, $"{why}, but somebody has walked {moved:0.0} m without an order: " + Describe(Tribe));
             yield return null;
         }
@@ -1154,19 +1294,7 @@ public static class RoundPlayCheck
     private static IEnumerable<Vector2Int> BehindWall(RoundLayout layout)
     {
         Vector2Int lair = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Center;
-        var steps = new Dictionary<Vector2Int, int> { [lair] = 0 };
-        var queue = new Queue<Vector2Int>(steps.Keys);
-        while (queue.Count > 0)
-        {
-            Vector2Int cell = queue.Dequeue();
-            foreach (Vector2Int next in RoundLayout.Directions.Select(step => cell + step))
-                if (!steps.ContainsKey(next) && layout.AreLinked(cell, next))
-                {
-                    steps.Add(next, steps[cell] + 1);
-                    queue.Enqueue(next);
-                }
-        }
-        return steps.Where(pair => (pair.Key - lair).sqrMagnitude <= 25 && pair.Value >= 9).Select(pair => pair.Key);
+        return Steps(layout, lair).Where(pair => (pair.Key - lair).sqrMagnitude <= 25 && pair.Value >= 9).Select(pair => pair.Key);
     }
 
     /// <summary>One short round, the nodes of the branch are learnt on the way. Enemies wake up only where a step needs them.</summary>
@@ -1179,7 +1307,7 @@ public static class RoundPlayCheck
         yield return ReloadScene();
 
         // Three guards and the boss, nothing to pick up. The first resource is near, everything else is out of sight of those who go there.
-        ChooseShortRound(Vector2Int.right, RoundPerks.None, layout =>
+        ChooseShortRound(Vector2Int.right, layout =>
         {
             RoundLayout.Room near = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Resources);
             Vector2Int lair = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Center;
@@ -1222,6 +1350,7 @@ public static class RoundPlayCheck
         yield return CheckAutoGathering();
         yield return CheckHiddenScout();
         yield return CheckAutoExploring();
+        yield return CheckHiddenErrand();
         yield return CheckWorkersInDanger();
         yield return CheckForbiddenBoss();
         yield return CheckAutoFighting();
@@ -1428,10 +1557,30 @@ public static class RoundPlayCheck
             return false;
         }, 120f, () => $"{FogOfWar.Current.OpenCells} cells are open, the scout is not at home: " + Describe(Tribe));
         foreach (Health enemy in enemies) enemy.gameObject.SetActive(false);
-        Require(Generator.Layout.Corridor.Concat(Generator.Layout.Rooms.SelectMany(room => room.AllCells)).All(FogOfWar.Current.IsOpen), "The scout has left a part of the round in the fog: " + Describe(Tribe));
+        Require(Generator.Layout.Corridor.Concat(Generator.Layout.Rooms.Where(room => room.Kind != RoundLayout.RoomKind.Hidden).SelectMany(room => room.AllCells)).All(FogOfWar.Current.IsOpen), "The scout has left a part of the round in the fog: " + Describe(Tribe));
+        Require(!Generator.Layout.Rooms.Where(room => room.Kind == RoundLayout.RoomKind.Hidden).SelectMany(room => room.AllCells).Any(FogOfWar.Current.IsOpen), "The scout has seen a hidden room through its wall");
         Require(body.CurrentHealth == body.MaximumHealth && seen > 0f, $"The scout has {body.CurrentHealth} health, it was {seen:0.0} s in front of enemies");
         yield return StayIdle("There is no fog, the others are switched off", Tribe.Select(RunnerOf).ToArray());
         Debug.Log($"[RoundPlayCheck] the scout has opened {FogOfWar.Current.OpenCells} cells by itself, {seen:0.0} s in front of enemies");
+    }
+
+    /// <summary>With nothing to open the scout goes to a cache, there and home it is as hidden as on its way into the fog. The player sends it to the same cache in plain sight.</summary>
+    private static IEnumerator CheckHiddenErrand()
+    {
+        SquadOrderRunner scout = Units(CharacterRoleType.Scout)[0];
+        RoundFind cache = Object.Instantiate(AssetDatabase.LoadAssetAtPath<RoundFind>("Assets/Prefabs/Finds/Cache.prefab"), OnPath(8), Quaternion.identity);
+        IEnumerator GoToCache() => Until(() => scout.Find == cache && scout.IsAutomatic && scout.IsHidden, Thinks, () => $"the scout does not go to a cache hidden, it is {(scout.IsHidden ? "" : "not ")}hidden: " + Describe(Tribe));
+        yield return GoToCache();
+        yield return Until(() => !RoundManager.Instance.IsAtBase(scout.GetComponent<CharacterRoleProfile>()), 10f, () => "the scout does not leave the base: " + Describe(Tribe));
+        Require(scout.TryMove(cache.transform.position) && !scout.IsHidden, "The order of the player must take the scout out of hiding: " + Describe(Tribe));
+        scout.CancelOrder();
+        yield return GoToCache();
+        yield return Until(() =>
+        {
+            Require(scout.IsHidden || !cache && IsIdleAtHome(scout), "The scout must be hidden all the way: " + Describe(Tribe));
+            return !cache && IsIdleAtHome(scout);
+        }, 20f, () => (cache ? "the cache is not taken: " : "the scout does not go home with the cache: ") + Describe(Tribe));
+        Debug.Log("[RoundPlayCheck] the scout is hidden on its way to a cache and home");
     }
 
     /// <summary>Puts an enemy to a place and makes it its post, it does not go back to the old one.</summary>
@@ -1710,7 +1859,7 @@ public static class RoundPlayCheck
         RequireWork();
         yield return StayIdle("There is no round", worker);
         Object.Destroy(node.gameObject);
-        Require(SwitchedOn == "AutomationPanel AutoGather AutoFight" && Groups == "Worker AnyResource flees, Warrior WithBoss flees, Guard WithBoss flees, Scientist AtTable", $"All switches must be on, now it is '{SwitchedOn}', {Groups}");
+        Require(SwitchedOn == "AutomationPanel AutoGather AutoFight" && Groups == "Worker AnyResource flees, Warrior WithBoss flees, Guard WithBoss flees, Scientist AtTable flees", $"All switches must be on, now it is '{SwitchedOn}', {Groups}");
         yield return ReloadSwitches(RoundManager.RoundState.AtBase);
         Debug.Log($"[RoundPlayCheck] the automation is silent without a round, {Souls} souls");
     }

@@ -97,16 +97,22 @@ public class ScholarTables : MonoBehaviour
     public static Vector3 PlaceAt(BaseBuilding table, int side) =>
         table.transform.position + Quaternion.Euler(0f, side * 90f, 0f) * new Vector3(Current.IsBig(table) ? Aside : 0f, 0f, table.Size * 0.5f + Step);
 
-    /// <summary>Places a scientist can take now. A side with a wall or with another thing in front of it gives none.</summary>
+    /// <summary>A side with a wall or with another thing in front of it gives no place.</summary>
+    private static IEnumerable<int> OpenSides(BaseBuilding table) =>
+        Enumerable.Range(0, 4).Where(side => NavMesh.SamplePosition(PlaceAt(table, side), out _, Slack, NavMesh.AllAreas));
+
+    /// <summary>How many scientists can work at once, whoever works now. A small table offers all its sides, but only to one.</summary>
+    public int Places => _standing.Sum(table => Mathf.Min(OpenSides(table).Count(), IsBig(table) ? 4 : 1));
+
+    /// <summary>Places a scientist can take now.</summary>
     public List<(BaseBuilding table, int side)> FreePlaces()
     {
         List<SquadOrderRunner> workers = CharacterTaskManager.Instance.GetCharactersByRole(CharacterRoleType.Scientist)
             .Select(unit => unit.GetComponent<SquadOrderRunner>()).Where(runner => runner.Table).ToList();
         var free = new List<(BaseBuilding table, int side)>();
         foreach (BaseBuilding table in _standing)
-            for (int side = 0; side < 4; side++)
-                if (!workers.Any(runner => runner.Table == table && (!IsBig(table) || runner.Side == side))
-                    && NavMesh.SamplePosition(PlaceAt(table, side), out _, Slack, NavMesh.AllAreas)) free.Add((table, side));
+            foreach (int side in OpenSides(table))
+                if (!workers.Any(runner => runner.Table == table && (!IsBig(table) || runner.Side == side))) free.Add((table, side));
         return free;
     }
 }

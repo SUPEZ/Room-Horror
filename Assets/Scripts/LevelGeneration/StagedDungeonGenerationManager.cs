@@ -176,7 +176,7 @@ public class StagedDungeonGenerationManager : MonoBehaviour
             Add(RoundPerks.RichVeins, Upgrades.Has(UpgradeType.RichVeins));
             Add(RoundPerks.OldMap, Upgrades.Has(UpgradeType.OldMap));
             Add(RoundPerks.Camp, Upgrades.Has(UpgradeType.Camp));
-            Add(RoundPerks.Buildings, true);
+            Add(RoundPerks.Buildings | RoundPerks.RealAmbushes, true);
             return perks;
         }
     }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using GameModes;
@@ -25,7 +26,8 @@ public sealed class AutoRounds : MonoBehaviour
     private const string HalfLeft = "остановились: осталась половина племени";
     private const string BroughtNothing = "остановились: кон ничего не принёс";
 
-    /// <summary>What has come since the switch is on.</summary>
+    /// <summary>What has come since the switch is on. Kept in the slot.</summary>
+    [Serializable]
     public sealed class Tally
     {
         public int Rounds;
@@ -33,6 +35,8 @@ public sealed class AutoRounds : MonoBehaviour
         public int Souls;
         public int Finds;
         public int Lost;
+        public int MostAlive; // at the start of a round
+        public int LostBefore = -1; // SaveSlot.UnitsLost when the switch was turned on, negative in a slot that has never kept it
     }
 
     private static AutoRounds _current;
@@ -45,8 +49,6 @@ public sealed class AutoRounds : MonoBehaviour
     private int _still; // seconds since something has changed in the round, without those in which somebody recovers
     private float _progress;
     private float _health;
-    private int _mostAlive; // at the start of a round since the switch is on
-    private int _lostBefore;
     private bool _hasBrought = true; // the current round, true when its beginning was not seen: a loaded one cannot be judged
 
     public static bool IsOn => Automation.IsOn(UpgradeType.AutoRound);
@@ -58,14 +60,19 @@ public sealed class AutoRounds : MonoBehaviour
     public static string Obstacle { get; private set; }
 
     /// <summary>Never null.</summary>
-    public static Tally Since { get; private set; } = new Tally();
+    public static Tally Since => SaveSlot.Current.RoundsInARow;
+
+    // While another slot is being opened this scene lives one more frame. It must not start a round or count in that slot.
+    private bool IsCounting => IsOn && _rounds.enabled;
 
     private static int Living => CharacterTaskManager.Instance.RegisteredCharacters.Count(unit => unit.Character.CharacterHealth.CurrentHealth > 0f);
 
     private void Awake()
     {
         _current = this;
-        OnSwitched(true); // the last scene has left its numbers in the static fields
+        SecondsLeft = null; // the last scene has left them
+        Obstacle = null;
+        if (Since.LostBefore < 0) Since.LostBefore = SaveSlot.Current.UnitsLost;
     }
 
     private void Start()
@@ -92,9 +99,8 @@ public sealed class AutoRounds : MonoBehaviour
         SecondsLeft = null;
         Obstacle = null;
         if (!isOn) return;
-        Since = new Tally();
-        _current._quiet = _current._mostAlive = 0;
-        _current._lostBefore = SaveSlot.Current.UnitsLost;
+        _current._quiet = 0;
+        SaveSlot.Current.RoundsInARow = new Tally { LostBefore = SaveSlot.Current.UnitsLost };
     }
 
     private static void Stop(string why)
@@ -107,8 +113,7 @@ public sealed class AutoRounds : MonoBehaviour
 
     private void Count()
     {
-        // Another slot is being opened: this scene lives one more frame and must not start a round in it.
-        if (!IsOn || !_rounds.enabled) return;
+        if (!IsCounting) return;
         CountLost();
         Obstacle = null;
         if (_state == RoundState.Running) WaitForHome();
@@ -133,7 +138,7 @@ public sealed class AutoRounds : MonoBehaviour
     private void WaitForRound()
     {
         SaveSlot.RoundChoice choice = _rounds.Choice;
-        if (choice.Distance == 0)
+        if (choice.Distance == 0 || SaveSlot.Current.RoundsStarted == 0) // the distance is kept as soon as the player touches the window
         {
             Obstacle = NotStarted;
             return;
@@ -152,7 +157,7 @@ public sealed class AutoRounds : MonoBehaviour
         SecondsLeft = isBusy ? (int?)null : BeforeRound - _quiet;
         if (_quiet < BeforeRound) return;
 
-        if (living * 2 <= _mostAlive) Stop(HalfLeft);
+        if (living * 2 <= Since.MostAlive) Stop(HalfLeft);
         else _rounds.StartRound(choice.Distance, choice.Exit, choice.Conditions);
     }
 
@@ -169,7 +174,7 @@ public sealed class AutoRounds : MonoBehaviour
         if (_state == RoundState.Building)
         {
             _hasBrought = before != RoundState.AtBase;
-            _mostAlive = Mathf.Max(_mostAlive, Living);
+            Since.MostAlive = Mathf.Max(Since.MostAlive, Living);
         }
 
         if (!IsOn) return;
@@ -186,12 +191,12 @@ public sealed class AutoRounds : MonoBehaviour
         }
     }
 
-    private void CountLost() => Since.Lost = SaveSlot.Current.UnitsLost - _lostBefore;
+    private void CountLost() => Since.Lost = SaveSlot.Current.UnitsLost - Since.LostBefore;
 
     private void CountFind(RoundFind find)
     {
         _hasBrought = true;
-        if (IsOn) Since.Finds++;
+        if (IsCounting) Since.Finds++;
     }
 
     private void CountIncome(ResourceType type, int amount, int change)
@@ -199,7 +204,7 @@ public sealed class AutoRounds : MonoBehaviour
         // The stock of the slot comes back while the base is loading, the last cargo is given before the round is closed.
         if (change <= 0 || (_state != RoundState.Running && _state != RoundState.Returning)) return;
         _hasBrought = true;
-        if (!IsOn) return;
+        if (!IsCounting) return;
         switch (type)
         {
             case ResourceType.Wood: Since.Resources.Cardboard += change; break;

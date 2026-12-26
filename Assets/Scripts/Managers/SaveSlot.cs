@@ -127,6 +127,8 @@ public sealed class SaveSlot
     public List<int> SoulLevels = new List<int>();
     /// <summary>Distance, exit and conditions of the next round.</summary>
     public RoundChoice NextRound;
+    /// <summary>What the rounds have brought since they follow each other by themselves. The switch begins it again.</summary>
+    public AutoRounds.Tally RoundsInARow = new AutoRounds.Tally();
     public List<CharacterRoleType> Squad = new List<CharacterRoleType>();
     /// <summary>Names given by the player, in the order of Squad. Empty means the title of the role.</summary>
     public List<string> Names = new List<string>();

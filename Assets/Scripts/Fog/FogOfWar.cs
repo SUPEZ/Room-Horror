@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using GameResources;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -23,6 +24,7 @@ public class FogOfWar : MonoBehaviour
     [SerializeField, Tooltip("Room Horror/Fog of War")] private Material _material;
 
     private readonly HashSet<Vector2Int> _open = new HashSet<Vector2Int>();
+    private readonly HashSet<Vector2Int> _columns = new HashSet<Vector2Int>(); // of the halls, one side of them is open
     private readonly Dictionary<Vector2Int, List<GameObject>> _sleeping = new Dictionary<Vector2Int, List<GameObject>>();
     private readonly Dictionary<Component, (Vector2Int cell, int sight)> _lookedFrom = new Dictionary<Component, (Vector2Int cell, int sight)>();
     private readonly Dictionary<Component, Vector2Int> _goals = new Dictionary<Component, Vector2Int>();
@@ -90,6 +92,7 @@ public class FogOfWar : MonoBehaviour
     {
         _layout = layout;
         _open.Clear();
+        _columns.Clear();
         _sleeping.Clear();
         _lookedFrom.Clear();
         _goals.Clear();
@@ -180,6 +183,7 @@ public class FogOfWar : MonoBehaviour
         if (!_area.Contains(cell) || !_open.Add(cell)) return;
 
         _changing = true;
+        BareColumns(cell);
         if (_sleeping.TryGetValue(cell, out List<GameObject> things))
         {
             foreach (GameObject thing in things)
@@ -195,6 +199,18 @@ public class FogOfWar : MonoBehaviour
         if (_openBounds.Contains(place.min) && _openBounds.Contains(place.max)) return;
         _openBounds.Encapsulate(place);
         CameraManager.Instance.SetBounds(_openBounds);
+    }
+
+    /// <summary>In a column between open cells the cloud would have no room and look like a gate. Its top is black without it.</summary>
+    private void BareColumns(Vector2Int cell)
+    {
+        if (_layout == null) return;
+        foreach (RoundLayout.Room room in _layout.Rooms)
+        {
+            if (room.Kind != RoundLayout.RoomKind.Hangar || !room.Cells.Contains(cell)) continue;
+            foreach (Vector2Int step in RoundLayout.Directions)
+                if (room.Missing.Contains(cell + step)) _columns.Add(cell + step);
+        }
     }
 
     public Vector2Int CellOf(Vector3 position)
@@ -283,7 +299,7 @@ public class FogOfWar : MonoBehaviour
     {
         _changing = false;
         float step = Time.deltaTime / OpeningTime;
-        foreach (Vector2Int cell in _open)
+        foreach (Vector2Int cell in _open.Concat(_columns))
         {
             int index = IndexOf(cell);
             if (_shown[index] < 1f)

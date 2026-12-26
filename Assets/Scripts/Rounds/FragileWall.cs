@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using GameModes;
 using LevelGeneration;
 using UnityEngine;
@@ -30,6 +31,8 @@ public sealed class FragileWall : MonoBehaviour
 
     private RoundLayout _layout;
     private GameObject _wall;
+    private GameObject _picture; // of the wall, once it is found
+    private Renderer[] _inside;
     private int _blows;
 
     public bool IsBroken { get; private set; }
@@ -52,6 +55,10 @@ public sealed class FragileWall : MonoBehaviour
         _rubble.SetActive(false);
         if (isFound || isBroken) Show();
         else Unknown.Add(this);
+
+        // While the wall is hidden from the camera, the floor behind it would show through the thin edge of the fog.
+        _inside = transform.parent.Find($"{RoundLayout.RoomKind.Hidden} room {room}").GetComponentsInChildren<Renderer>(true).Where(part => part.enabled).ToArray();
+        foreach (Renderer part in _inside) part.enabled = false;
         if (isBroken) Open();
     }
 
@@ -95,8 +102,13 @@ public sealed class FragileWall : MonoBehaviour
         Found.Add(this);
         _rubble.SetActive(true);
         _cracks.gameObject.SetActive(true);
-        // The picture of the wall is hidden while one looks from behind, the cracks go with it.
-        if (_wall) _cracks.transform.SetParent(_wall.transform.GetChild(0), true);
+        if (_wall) _picture = _wall.transform.GetChild(0).gameObject;
+    }
+
+    /// <summary>The picture of the wall is hidden while one looks from behind, the cracks go with it. They are not its child: a click must find this wall.</summary>
+    private void LateUpdate()
+    {
+        if (_picture) _cracks.gameObject.SetActive(_picture.activeInHierarchy);
     }
 
     /// <summary>One blow of a fighter.</summary>
@@ -123,7 +135,10 @@ public sealed class FragileWall : MonoBehaviour
     {
         IsBroken = true;
         _layout.OpenHidden(Room);
+        foreach (Renderer part in _inside) part.enabled = true;
         _rubbleBody.enabled = false; // what is left of the wall is in nobody's way
-        if (_wall) Destroy(_wall); // with the cracks
+        if (_wall) Destroy(_wall);
+        _picture = null;
+        _cracks.gameObject.SetActive(false);
     }
 }

@@ -64,6 +64,13 @@ public class SquadOrderRunner : MonoBehaviour
     [SerializeField, Min(0.5f), Tooltip("Metres to the enemy it can hit")] private float _attackRange = MeleeRange;
     [SerializeField, Min(0.1f), Tooltip("How many times more often it hits than its weapon does")] private float _pace = 1f;
 
+    // Places at a fragile wall: three side by side, three behind them, in one point they would look like one. Where the corridor turns, some of these are in its walls, the rest are for that.
+    private static readonly Vector2[] BreakSpots =
+    {
+        new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(-1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(-1f, 1f),
+        new Vector2(2f, 0f), new Vector2(-2f, 0f), new Vector2(2f, 1f), new Vector2(-2f, 1f), new Vector2(0f, 2f), new Vector2(0f, 3f)
+    };
+
     private static readonly Collider[] Seen = new Collider[32];
     /// <summary>Everybody awake, of both sides.</summary>
     private static readonly List<SquadOrderRunner> Everyone = new List<SquadOrderRunner>();
@@ -223,12 +230,16 @@ public class SquadOrderRunner : MonoBehaviour
         if (!_weapon || !_weapon.CurrentWeapon) return Reject("Break", "CharacterHandleWeapon or its current weapon is missing");
         if (!wall || wall.IsBroken) return Reject("Break", "the wall is missing or broken");
         Vector3 place = default;
-        // Three side by side, the others behind them: in one point they would look like one.
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < BreakSpots.Length; i++)
         {
-            Vector3 spot = wall.transform.position + (wall.transform.right * ((i + 1) % 3 - 1) - wall.transform.forward * (i / 3)) * BesideInBrawl;
-            if (!Reachable(spot, out place, out string reason)) return Reject("Break", reason);
-            if (!Everyone.Exists(other => other != this && other._wall == wall && (other._wallPlace - place).sqrMagnitude < 0.25f)) break;
+            Vector3 spot = wall.transform.position + (wall.transform.right * BreakSpots[i].x - wall.transform.forward * BreakSpots[i].y) * BesideInBrawl;
+            bool canStand = Reachable(spot, out Vector3 near, out string reason);
+            if (i == 0 && !canStand) return Reject("Break", reason);
+            if (i == 0) place = near; // when all are taken
+            if (!canStand || Vector3.ProjectOnPlane(near - spot, Vector3.up).magnitude > BesideInBrawl) continue;
+            if (Everyone.Exists(other => other != this && other._wall == wall && (other._wallPlace - near).sqrMagnitude < 0.25f)) continue;
+            place = near;
+            break;
         }
         Begin(Order.Break);
         _wall = wall;
@@ -733,6 +744,7 @@ public class SquadOrderRunner : MonoBehaviour
         _nextStroll = Time.time + Between(1f, 5f);
         if (!_strolls) return;
         _strolls = false;
+        _movement.StopMovementInstantly(); // sliding on at the usual speed, it would dart forward at the end of every walk
         _movement.ResetContextSpeedMultiplier();
         StopPath();
     }

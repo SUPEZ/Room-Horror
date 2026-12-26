@@ -7,6 +7,7 @@ using System.Reflection;
 using GameModes;
 using GameResources;
 using MoreMountains.TopDownEngine;
+using TMPro;
 using UnityEditor;
 using UnityEngine;
 using CorridorSide = StagedDungeonGenerationManager.CorridorSide;
@@ -15,7 +16,8 @@ using Order = SquadOrderRunner.Order;
 using static PlayCheck;
 
 /// <summary>
-/// What the tribe does by itself in Play Mode: scientists at tables, groups of «Поведение», healing, running away, the boss, and the sounds of all that.
+/// What the tribe and the base do by themselves in Play Mode: scientists at tables, groups of «Поведение», healing, running away, the boss, the lines of the dungeon master,
+/// machines that make each other stronger, and the sounds of all that.
 /// Run it from the menu or with -batchmode -executeMethod BehaviorPlayCheck.Run. It uses its own save slot.
 /// </summary>
 [InitializeOnLoad]
@@ -25,6 +27,7 @@ public static class BehaviorPlayCheck
     private const string LastSlotKey = "RoomHorror.LastSlot";
     private const float Thinks = 2.5f; // the automation gives orders once a second
     private const float AtPlace = 0.85f; // the floor may begin 0.4 m from the place, a unit stops 0.45 m from its goal
+    private const float LongStep = 0.2f; // game seconds in a frame while only the dungeon master is watched
     private const float Crowded = 1.5f; // when another unit is in the way, so near is near enough
 
     static BehaviorPlayCheck() => PlayCheck.Resume(nameof(BehaviorPlayCheck), CheckSlot, Check(), 4f);
@@ -34,7 +37,7 @@ public static class BehaviorPlayCheck
     public static void Run() => PlayCheck.Start(nameof(BehaviorPlayCheck), CheckSlot, slot =>
     {
         slot.BaseSeed = 12345;
-        slot.Blueprints.Add(MachineType.ScholarTable);
+        slot.Blueprints.AddRange(new[] { MachineType.ScholarTable, MachineType.Press, MachineType.Grinder }); // the laminator is left for the round
         slot.Resources = Price.Types.Select(type => new SaveSlot.StoredResource { Type = type, Amount = 5000 }).ToList();
         slot.Upgrades = new[] { UpgradeType.AutomationPanel, UpgradeType.AutoGather, UpgradeType.AutoFight, UpgradeType.Magnifier }.Select(type => type.ToString()).ToList();
         slot.Squad = Enumerable.Repeat(CharacterRoleType.Scientist, 5).ToList();
@@ -55,10 +58,12 @@ public static class BehaviorPlayCheck
         yield return AtBase();
         yield return Wait(1f);
         RequireSilentStart(SoundId.AmbientBase);
+        yield return CheckLines();
         yield return CheckTables();
         yield return CheckGroups();
         yield return CheckHealing();
         yield return BeginRound();
+        yield return CheckLinesInRound();
         yield return CheckDiscoveries();
         yield return CheckExplorers();
         yield return CheckSentAway();
@@ -69,7 +74,162 @@ public static class BehaviorPlayCheck
         yield return CheckFightSounds();
         yield return CheckBoss();
         yield return CheckReturn();
+        yield return CheckNeighbours();
+        yield return CheckClosedBase();
         CheckOldSlots();
+    }
+
+    // ===== The dungeon master talks =====
+
+    private static DungeonMasterTalk Talk => Object.FindFirstObjectByType<DungeonMasterTalk>();
+    private static string Line => ((TMP_Text)Field(Talk, "_text")).text;
+    private static bool IsTalking => ((CanvasGroup)Field(Talk, "_group")).alpha > 0f;
+    private static Dictionary<SoundId, (bool isImportant, string[] lines)> Events => (Dictionary<SoundId, (bool, string[])>)typeof(DungeonMasterTalk).GetField("Events", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+    private static string[] Idle(string name) => (string[])typeof(DungeonMasterTalk).GetField(name, BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+    private static bool IsRussian(string text) => text.Any(letter => letter >= 'А' && letter <= 'ё');
+    private static Vector3 HeadPlace => DungeonMasterTalk.HeadOf(DungeonMaster.Current.GetComponentInChildren<SpriteRenderer>());
+    private static Vector2 Head => CameraManager.Instance.mainCamera.WorldToScreenPoint(HeadPlace);
+    private static void LookAt(Vector3 place) => CameraManager.Instance.TeleportTargetTo(place);
+
+    /// <summary>The head a metre above the middle of the screen, the window of a batch run is small. The camera looks down at 45 degrees: a metre up is on the screen where a metre farther on the floor is.</summary>
+    private static void LookAtMaster(float aside = 0f)
+    {
+        Vector3 head = HeadPlace;
+        LookAt(new Vector3(head.x, 0f, head.z) + Quaternion.Euler(0f, CameraManager.Instance.ViewSide * 90f, 0f) * new Vector3(aside, 0f, head.y - 1f));
+    }
+
+    /// <summary>Everything that is said in so many seconds: the text, when it has appeared and when it has gone. The game goes in long steps, minutes of waiting are too long for a check.</summary>
+    private static IEnumerator Listen(float seconds, List<(string text, float from, float to)> said, Action everyFrame = null)
+    {
+        Time.captureDeltaTime = LongStep / Time.timeScale;
+        string shown = IsTalking ? Line : null;
+        for (float end = Time.time + seconds; Time.time < end;)
+        {
+            everyFrame?.Invoke();
+            yield return null;
+            string now = IsTalking ? Line : null;
+            if (now == shown) continue;
+            if (shown != null && said.Count > 0) said[said.Count - 1] = (said[said.Count - 1].text, said[said.Count - 1].from, Time.time);
+            if (now != null) said.Add((now, Time.time, float.PositiveInfinity));
+            shown = now;
+        }
+        Time.captureDeltaTime = 0f;
+    }
+
+    private static string Described(List<(string text, float from, float to)> said) => said.Count == 0 ? "nothing" : string.Join(", ", said.Select(line => $"«{line.text}» from {line.from:0.0} to {line.to:0.0}"));
+
+    /// <summary>Before the first table: nothing else happens at the base, so every line has one cause.</summary>
+    private static IEnumerator CheckLines()
+    {
+        var important = new[] { SoundId.BaseDoorOpen, SoundId.RoundClosed, SoundId.RoundBossDead, SoundId.RoundLost, SoundId.TribeDeath };
+        var passing = new[]
+        {
+            SoundId.CargoDelivered, SoundId.TribesmanMade, SoundId.Recycled, SoundId.BuildPlaced, SoundId.MachineUpgraded, SoundId.TablesMerged,
+            SoundId.UpgradeLearnt, SoundId.UpgradePoint, SoundId.RoundCallHome, SoundId.FindTaken, SoundId.TapeSaved
+        };
+        Require(Events.Count == important.Length + passing.Length && important.All(id => Events[id].isImportant) && passing.All(id => !Events[id].isImportant), "The dungeon master must answer the events of its table, five of them are important");
+        string[] untranslated = Events.Values.SelectMany(each => each.lines).Concat(Idle("AtBase")).Concat(Idle("InRound")).Concat(Idle("Starving")).Where(line => !Loc.HasEnglish(line)).ToArray();
+        Require(untranslated.Length == 0, "Lines without English: " + string.Join(", ", untranslated));
+
+        // Deliveries without a pause: one line in 12 seconds, each of them 3 to 6 seconds long.
+        Vector3 far = BaseGrid.Area.min + new Vector3(1f, 0f, 1f);
+        LookAtMaster();
+        yield return Until(() => Time.timeSinceLevelLoad > 5.5f, 10f, "the scene does not get older");
+        var said = new List<(string text, float from, float to)>();
+        float heard = Started(SoundId.MasterTalk);
+        yield return Listen(31f, said, () => { if (said.Count < 3) DungeonMaster.Current.Feed(DungeonMaster.Currency, 1); });
+        Require(said.Count == 3 && said.All(line => Events[SoundId.CargoDelivered].lines.Contains(line.text) && line.to - line.from > 3f - LongStep * 2f && line.to - line.from < 6f + LongStep * 2f)
+            && said.Zip(said.Skip(1), (one, next) => next.from - one.from).All(gap => gap > 12f - LongStep && gap < 12f + LongStep * 3f), "Cargo in every frame must give a line in 12 seconds, 3 to 6 seconds long: " + Described(said));
+        Require(Started(SoundId.MasterTalk) > heard, "The dungeon master moves its lips without a sound");
+
+        // Nothing happens: it says something itself. What was delivered in the pause is forgotten.
+        float last = said[2].from;
+        DungeonMaster.Current.Feed(DungeonMaster.Currency, 1);
+        said.Clear();
+        yield return Listen(last + 90f + LongStep * 3f - Time.time, said);
+        Require(said.Count > 0 && Idle("AtBase").Contains(said[0].text) && said[0].from - last > 40f - LongStep, $"40 to 90 seconds after {last:0.0} it must say something about the base itself: " + Described(said));
+
+        // Somebody dies behind its back, and a lot is delivered. It remembers the death for a minute, the rest is not worth it.
+        IEnumerator Die(float seconds)
+        {
+            Health dying = CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Worker).GetComponent<Health>();
+            yield return Wait(0.5f);
+            LookAt(far);
+            yield return null;
+            yield return null;
+            Require(!CameraManager.Instance.mainCamera.pixelRect.Contains(Head), "The dungeon master must be out of the picture");
+            said.Clear();
+            Hit(dying, 1000f);
+            yield return Listen(seconds, said, () => DungeonMaster.Current.Feed(DungeonMaster.Currency, 1));
+            Require(said.Count == 0 && !IsTalking, "It talks while nobody sees it: " + Described(said));
+            LookAtMaster();
+            yield return Listen(1f, said);
+        }
+        yield return Die(50f);
+        Require(said.Count == 1 && Events[SoundId.TribeDeath].lines.Contains(said[0].text), "It must say about the death when it is seen again: " + Described(said));
+        yield return Die(61f);
+        Require(!said.Any(line => Events[SoundId.TribeDeath].lines.Contains(line.text)), "A minute later the death is forgotten: " + Described(said));
+
+        // The next ones do not wait for their time: the clocks of the balloon are put forward.
+        IEnumerator Speak(Action cause)
+        {
+            SetField(Talk, "_nextAllowed", 0f);
+            cause();
+            yield return null;
+        }
+        void GetBored() => SetField(Talk, "_nextIdle", 0f);
+        string before = null;
+        for (int i = 0; i < 30; i++)
+        {
+            yield return Speak(() => Sound.Play(SoundId.TapeSaved));
+            Require(IsTalking && Events[SoundId.TapeSaved].lines.Contains(Line) && Line != before, $"A line about the tape other than «{before}» is expected, it says «{Line}»");
+            before = Line;
+        }
+
+        Loc.Set(Loc.Language.English);
+        Require(!IsRussian(Line), $"The balloon does not follow the language: «{Line}»");
+        yield return Speak(() => Sound.Play(SoundId.Recycled));
+        Require(IsTalking && !IsRussian(Line), $"In English it says «{Line}»");
+        Loc.Set(Loc.Language.Russian);
+
+        int stock = Cardboard;
+        CollectedResourcesManager.Instance.TrySpendResource(DungeonMaster.Currency, stock);
+        yield return Speak(GetBored);
+        Require(IsTalking && Idle("Starving").Contains(Line), $"Without cardboard it says «{Line}»");
+        CollectedResourcesManager.Instance.AddResource(DungeonMaster.Currency, stock);
+
+        // The balloon points at the head wherever the camera is, lies under the windows and is no obstacle for the pointer.
+        Transform windows = Object.FindFirstObjectByType<Desktop>().transform.Find("Windows");
+        Require(Talk.transform.parent == windows.parent && Talk.transform.GetSiblingIndex() < windows.GetSiblingIndex(), "The balloon must lie under the windows");
+        Require(!Talk.GetComponent<CanvasGroup>().blocksRaycasts, "The balloon must let clicks through");
+        float scale = Talk.GetComponentInParent<Canvas>().rootCanvas.scaleFactor;
+        for (int side = 0; side < 4; side++)
+        {
+            CameraManager.Instance.TurnView(1);
+            yield return new WaitForSecondsRealtime(0.4f);
+            LookAtMaster(side - 1.5f);
+            SetField(Talk, "_hideAt", Time.time + 5f);
+            yield return null;
+            yield return null;
+            var corners = new Vector3[4];
+            ((RectTransform)Field(Talk, "_tail")).GetWorldCorners(corners); // of the overlay: pixels of the screen
+            Vector2 tip = (corners[0] + corners[3]) / 2f;
+            Require(IsTalking && Vector2.Distance(tip, Head) < 3f * scale, $"From side {CameraManager.Instance.ViewSide} the balloon points at {tip:F0}, the head is at {Head:F0}, scale {scale}");
+        }
+        SetField(Talk, "_hideAt", 0f);
+        Debug.Log("[BehaviorPlayCheck] the dungeon master talks");
+    }
+
+    private static IEnumerator CheckLinesInRound()
+    {
+        LookAtMaster();
+        yield return Until(() => IsTalking, 15f, "the dungeon master says nothing about the open door");
+        Require(Events[SoundId.BaseDoorOpen].lines.Contains(Line), $"About the open door it says «{Line}»");
+        SetField(Talk, "_nextAllowed", 0f);
+        SetField(Talk, "_nextIdle", 0f);
+        yield return null;
+        Require(IsTalking && Idle("InRound").Contains(Line), $"Alone in a round it says «{Line}»");
+        Debug.Log("[BehaviorPlayCheck] the dungeon master talks in a round");
     }
 
     // ===== Tables =====
@@ -110,7 +270,7 @@ public static class BehaviorPlayCheck
         SaveSlot.Current.Scholarship = 39; // the first level costs 40
         float start = Time.unscaledTime;
         yield return RequireRate(1);
-        Require(Started(SoundId.UpgradePoint) > start, "A new point of the upgrades is silent");
+        Require(Started(SoundId.UpgradePoint) >= start, $"A new point of the upgrades is silent: it was heard at {Started(SoundId.UpgradePoint)}, the wait began at {start}, scholarship {Scholarship}"); // the tables may count in this very frame
 
         // Nothing is bought or closed here: only the clock of the base writes the slot. It is 20 real seconds, too long for a check.
         SaveSlot.Flush();
@@ -156,10 +316,10 @@ public static class BehaviorPlayCheck
     private static IEnumerator Buy(Vector2Int cell, string expected)
     {
         var builder = CameraManager.Instance.GetComponent<BuilderMode>();
-        int before = Cardboard;
         builder.Begin(ScholarTables.Current.Plan);
         yield return null;
         builder.Cell = cell;
+        int before = Cardboard; // not earlier: an explorer can find some in that frame
         bool isPlaced = false;
         string sounds = SoundsOf(() => isPlaced = builder.TryPlace());
         Require(isPlaced && Cardboard == before - 40, $"A table at {cell}: placed {isPlaced}, {before - Cardboard} cardboard instead of 40");
@@ -184,8 +344,14 @@ public static class BehaviorPlayCheck
         SquadOrderRunner[] Idle() => Units(CharacterRoleType.Scientist).Where(unit => unit.Current != Order.Work && TribeBehavior.GroupOf(unit.GetComponent<CharacterRoleProfile>()).Work != TribeWork.Explore).ToArray();
         yield return Until(() => Upgrades.AtTables == count && Idle().All(unit => unit.Current == Order.None), 15f, () => $"{Upgrades.AtTables} scientists instead of {count} work {where}: " + Describe(Units(CharacterRoleType.Scientist)));
         SquadOrderRunner[] scientists = Units(CharacterRoleType.Scientist);
+        // One that was told to wait may still stand at the place it has worked at, nobody pushes it away.
+        bool IsBeside(SquadOrderRunner unit)
+        {
+            Vector3 place = ScholarTables.PlaceAt(unit.Table, unit.Side);
+            return Flat(unit.transform.position - place) < (scientists.Any(other => other != unit && Flat(other.transform.position - place) < AtPlace) ? Crowded : AtPlace);
+        }
         SquadOrderRunner[] busy = scientists.Where(unit => unit.Current == Order.Work).ToArray();
-        Require(busy.Length == count && busy.All(unit => unit.IsInPlace && Flat(unit.transform.position - ScholarTables.PlaceAt(unit.Table, unit.Side)) < AtPlace)
+        Require(busy.Length == count && busy.All(unit => unit.IsInPlace && IsBeside(unit))
             && busy.Select(unit => (unit.Table, ScholarTables.Current.IsBig(unit.Table) ? unit.Side : 0)).Distinct().Count() == count, $"Everybody {where} must stand at an own side of it: " + Describe(scientists));
     }
 
@@ -208,7 +374,7 @@ public static class BehaviorPlayCheck
         foreach (var (role, work, flees) in new[]
         {
             (CharacterRoleType.Worker, TribeWork.AnyResource, false), (CharacterRoleType.Warrior, TribeWork.ExceptBoss, true), (CharacterRoleType.Guard, TribeWork.ExceptBoss, true),
-            (CharacterRoleType.Scientist, TribeWork.AtTable, false), (CharacterRoleType.Scout, TribeWork.OfRole, false), (CharacterRoleType.Medic, TribeWork.OfRole, false)
+            (CharacterRoleType.Scientist, TribeWork.AtTable, true), (CharacterRoleType.Scout, TribeWork.OfRole, false), (CharacterRoleType.Medic, TribeWork.OfRole, false)
         })
         {
             TribeGroup only = TribeBehavior.GroupsOf(role).Single();
@@ -220,7 +386,7 @@ public static class BehaviorPlayCheck
         TribeGroup second = TribeBehavior.GroupsOf(CharacterRoleType.Scientist)[1];
         void RequireSizes(int inFirst, int inSecond) => Require(TribeBehavior.UnitsOf(first).Count == inFirst && TribeBehavior.UnitsOf(second).Count == inSecond,
             $"The groups have {TribeBehavior.UnitsOf(first).Count} and {TribeBehavior.UnitsOf(second).Count} scientists instead of {inFirst} and {inSecond}");
-        Require(second.Work == TribeWork.AtTable && !second.Flees, $"A new group begins with {second.Work}, runs away: {second.Flees}");
+        Require(second.Work == TribeWork.AtTable && second.Flees, $"A new group begins with {second.Work}, runs away: {second.Flees}");
         RequireSizes(5, 0);
         Require(!TribeBehavior.TryGiveBack(second) && TribeBehavior.TryTake(second) && TribeBehavior.TryTake(second), "Two scientists of five must go to the new group, an empty one gives nobody back");
         RequireSizes(3, 2);
@@ -290,7 +456,7 @@ public static class BehaviorPlayCheck
         int chance = Enumerable.Range(0, 5000).First(i =>
         {
             UnityEngine.Random.InitState(i);
-            var layout = RoundLayout.Generate(UnityEngine.Random.Range(int.MinValue, int.MaxValue), cells, cells.min + cells.size / 2 + Vector2Int.right * (cells.width / 2), Vector2Int.right, RoundLayout.MinLength, RoundPerks.Blueprint);
+            var layout = RoundLayout.Generate(UnityEngine.Random.Range(int.MinValue, int.MaxValue), cells, cells.min + cells.size / 2 + Vector2Int.right * (cells.width / 2), Vector2Int.right, RoundLayout.MinLength, RoundPerks.Blueprint | RoundPerks.Buildings);
             RoundLayout.Room lair = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss);
             return layout.Path.Take(6).All(cell => cell.y == layout.Path[0].y) && layout.Path.Take(8).All(cell => (cell - lair.Center).sqrMagnitude > 49) && lair.Depth >= 20
                 && layout.Rooms.Count(room => room.IsGuarded) >= 2 && layout.Rooms.Any(room => room.Kind == RoundLayout.RoomKind.Resources && room.Depth >= 9);
@@ -320,9 +486,11 @@ public static class BehaviorPlayCheck
         unit.CancelOrder();
     }
 
-    /// <summary>Puts an enemy to a place and wakes it up.</summary>
+    /// <summary>Puts an enemy to a place and wakes it up. It is a sturdy target: whoever strolls by joins a fight, and together they could kill it in one frame.</summary>
     private static void Post(Health enemy, Vector3 place)
     {
+        Require(enemy.CurrentHealth > 0f, $"{enemy.name} was killed in a step before, it cannot be a target any more");
+        enemy.InitialHealth = enemy.MaximumHealth = 500f;
         enemy.gameObject.SetActive(true);
         Put(enemy, place);
         enemy.ResetHealthToMaxHealth();
@@ -510,21 +678,81 @@ public static class BehaviorPlayCheck
         TribeBehavior.SetWork(Second(CharacterRoleType.Worker), TribeWork.Iron);
         TribeBehavior.SetFlees(Second(CharacterRoleType.Worker), true);
         Require(TribeBehavior.TryTake(Second(CharacterRoleType.Worker)), "A worker has not come to its new group");
+        TribeBehavior.SetFlees(Second(CharacterRoleType.Scientist), false); // it must stay off
         yield return AtTables(4, "at both tables");
+        LeaveToLevel(5); // the closed game gives a new level
 
         string groups = Groups(), tables = Tables();
-        int lastSlot = PlayerPrefs.GetInt(LastSlotKey, 0);
-        Require(RoundManager.Instance.SwitchSlot(CheckSlot), "The slot was not written");
-        PlayerPrefs.SetInt(LastSlotKey, lastSlot);
-        yield return null;
-        yield return null;
+        yield return Reopen();
         yield return Built(RoundManager.RoundState.Running, "the stored round was not built");
         RequireSilentStart(SoundId.AmbientDungeon);
         StopEnemies();
         Require(Groups() == groups, $"The groups were '{groups}', after loading '{Groups()}'");
         Require(Tables() == tables && tables.Contains("True") && tables.Contains("False"), $"The tables were '{tables}', after loading '{Tables()}'");
+        yield return RequireTold(4);
+        CheckClosedGame();
         yield return AtTables(4, "after loading");
         Debug.Log("[BehaviorPlayCheck] the slot is restored: " + groups);
+    }
+
+    /// <summary>The slot is closed and opened two hours later.</summary>
+    private static IEnumerator Reopen()
+    {
+        int lastSlot = PlayerPrefs.GetInt(LastSlotKey, 0);
+        Require(RoundManager.Instance.SwitchSlot(CheckSlot), "The slot was not written");
+        PlayerPrefs.SetInt(LastSlotKey, lastSlot);
+        // The scene reads the slot in the next frame. Until then the file gets two hours older and is opened once more.
+        File.SetLastWriteTimeUtc(SlotFile, DateTime.UtcNow.AddHours(-2));
+        SaveSlot.Open(CheckSlot, false);
+        yield return null;
+        yield return null;
+    }
+
+    /// <summary>A place gives one in 6 seconds, a quarter of it to a closed game: 300 in two hours. The seconds since then are not in the message.</summary>
+    private static IEnumerator RequireTold(int places)
+    {
+        string told = Loc.F("Пока игра была закрыта, учёные набрали учёности: {0}", places * 300);
+        yield return Until(() => ((TMP_Text)Field(Object.FindFirstObjectByType<SquadWindow>(FindObjectsInactive.Include), "_status")).text == told, 1f, () => $"the squad window must say '{told}', the last message is '{CameraManager.Instance.GetComponent<ManipulatorMode>().Feedback}'");
+    }
+
+    /// <summary>At the base the tables, the press before one of them and the tribe appear in one frame, the press has not cut its place out of the floor yet.</summary>
+    private static IEnumerator CheckClosedBase()
+    {
+        int open = ScholarTables.Current.Places;
+        yield return MoveTable(DungeonMaster.Current.GetMachine(MachineType.Press), new Vector2Int(7, 8));
+        int places = ScholarTables.Current.Places;
+        Require(places == open - 1, $"The press beside the big table must take one place of {open}, {places} are left");
+        TribeGroup atTables = TribeBehavior.GroupsOf(CharacterRoleType.Scientist)[0];
+        while (Units(atTables).Length < open) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
+        yield return Reopen();
+        yield return AtBase();
+        yield return RequireTold(places);
+        Debug.Log($"[BehaviorPlayCheck] {places} places at the tables have worked while the game was closed at the base");
+    }
+
+    /// <summary>What other pauses give. The time is given to the open slot: every one of them would be a scene to load.</summary>
+    private static void CheckClosedGame()
+    {
+        TribeGroup atTables = TribeBehavior.GroupsOf(CharacterRoleType.Scientist)[0], explorers = Second(CharacterRoleType.Scientist);
+        void RequireGain(float seconds, int working, float counted)
+        {
+            typeof(SaveSlot).GetProperty(nameof(SaveSlot.ClosedFor)).SetValue(SaveSlot.Current, TimeSpan.FromSeconds(seconds));
+            int gained = 0;
+            string sounds = SoundsOf(() => gained = Studied(() => Upgrades.Current.StudyWhileClosed()));
+            float expected = working * counted / 24f;
+            Require(Mathf.Abs(gained - expected) <= (expected > 0f ? 1f : 0f) && sounds == "", $"{seconds} seconds of a closed game have given {gained} scholarship instead of {expected} and sound like '{sounds}'");
+        }
+
+        RequireGain(299f, 4, 0f);
+        RequireGain(300f, 4, 300f);
+        RequireGain(10f * 3600f, 4, 8f * 3600f);
+        // Not SetWork: nobody has to walk for this.
+        atTables.Work = TribeWork.Wait;
+        RequireGain(7200f, 0, 0f);
+        explorers.Work = TribeWork.AtTable;
+        RequireGain(7200f, 2, 7200f);
+        atTables.Work = TribeWork.AtTable;
+        explorers.Work = TribeWork.Explore;
     }
 
     /// <summary>Files of older versions. The last step: the opened slot is not the one of the scene any more.</summary>
@@ -545,6 +773,17 @@ public static class BehaviorPlayCheck
         Require(FirstOf(CharacterRoleType.Scientist).Work == TribeWork.AtTable && FirstOf(CharacterRoleType.Worker).Work == TribeWork.AnyResource && FirstOf(CharacterRoleType.Worker).Flees, "A work of a newer version must become the first choice of its role");
         Open("{\"Groups\":[{\"Role\":4,\"Work\":10,\"Flees\":false}]}");
         Require(FirstOf(CharacterRoleType.Scientist).Work == TribeWork.Wait, $"The choice of the player is read as {FirstOf(CharacterRoleType.Scientist).Work}");
+
+        // Scientists of an old slot run away once, what the player chooses later stays.
+        Open("{\"Groups\":[{\"Role\":4,\"Work\":8,\"Flees\":false},{\"Role\":4,\"Work\":9,\"Flees\":false},{\"Role\":3,\"Work\":1,\"Flees\":false}]}");
+        List<TribeGroup> scientists = TribeBehavior.GroupsOf(CharacterRoleType.Scientist);
+        Require(scientists.Count == 2 && scientists.All(group => group.Flees) && !FirstOf(CharacterRoleType.Worker).Flees, "The first opening of an old slot must let its scientists run away, and nobody else");
+        scientists[0].Flees = false;
+        SaveSlot.Current.Save();
+        SaveSlot.Flush();
+        SaveSlot.Open(CheckSlot, false);
+        scientists = TribeBehavior.GroupsOf(CharacterRoleType.Scientist);
+        Require(!scientists[0].Flees && scientists[1].Flees, "The next opening of an old slot has put the checkbox back");
 
         Open("{\"WorkersRetreat\":true,\"Automation\":[\"AutoGather\",\"AutoFight\",\"AutoBoss\"]}");
         Require(FirstOf(CharacterRoleType.Worker).Flees && FirstOf(CharacterRoleType.Warrior).Work == TribeWork.WithBoss && FirstOf(CharacterRoleType.Guard).Work == TribeWork.WithBoss
@@ -754,6 +993,9 @@ public static class BehaviorPlayCheck
 
     private static IEnumerator CheckFightSounds()
     {
+        // A blow of a scientist who strolls by is heard as one with the blow of the check, and the check would call its own silent.
+        SquadOrderRunner[] tribe = Tribe.Select(unit => unit.GetComponent<SquadOrderRunner>()).ToArray();
+        foreach (SquadOrderRunner unit in tribe) unit.enabled = false;
         Health enemy = Guards[0];
         Post(enemy, OnPath(4));
         Vector3 place = enemy.transform.position, focus = CameraManager.Instance.Target.position;
@@ -780,6 +1022,7 @@ public static class BehaviorPlayCheck
         }
         string death = SoundsOf(() => Hit(Units(CharacterRoleType.Worker)[0].GetComponent<Health>(), 1000f));
         Require(death == "TribeDeath", $"The death of a worker sounds like '{death}'");
+        foreach (SquadOrderRunner unit in tribe.Where(unit => unit.GetComponent<Health>().CurrentHealth > 0f)) unit.enabled = true;
         Debug.Log("[BehaviorPlayCheck] fights are heard");
     }
 
@@ -851,9 +1094,136 @@ public static class BehaviorPlayCheck
         Debug.Log("[BehaviorPlayCheck] the round is closed");
     }
 
+    // ===== Machines side by side =====
+
+    /// <summary>The caption of a thing that waits for its place: without a mouse the cell is given.</summary>
+    private static string CaptionAt(Vector2Int cell)
+    {
+        var builder = CameraManager.Instance.GetComponent<BuilderMode>();
+        builder.Cell = cell;
+        typeof(BuilderMode).GetMethod("ShowPlace", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(builder, null);
+        return builder.Caption;
+    }
+
+    /// <summary>The last step with units: the machines stay, they would change every fight.</summary>
+    private static IEnumerator CheckNeighbours()
+    {
+        DungeonMaster master = DungeonMaster.Current;
+        ScholarTables tables = ScholarTables.Current;
+        var builder = CameraManager.Instance.GetComponent<BuilderMode>();
+        SquadOrderRunner warrior = Units(CharacterRoleType.Warrior)[0];
+        float blow = warrior.Damage, percent = master.Machines[(int)MachineType.Grinder].PerLevel, pieces = master.Machines[(int)MachineType.Press].PerLevel;
+        string grinder = Loc.T(master.Machines[(int)MachineType.Grinder].Title), table = Loc.T(ScholarTables.TitleOf(false));
+
+        // At once, in the frame of the change: the bonus of the grinder and the blows of the tribe.
+        void RequireBonus(int added, string when)
+        {
+            float bonus = percent * (100 + added) / 100f;
+            Require(DungeonMaster.NeighbourBonus(MachineType.Grinder) == added && Mathf.Abs(DungeonMaster.BonusOf(MachineType.Grinder) - bonus) < 0.01f && Mathf.Abs(warrior.Damage - blow * (1f + bonus / 100f)) < 0.06f,
+                $"{when} the neighbours must add {added} % to the grinder, they add {DungeonMaster.NeighbourBonus(MachineType.Grinder)} %: it gives {DungeonMaster.BonusOf(MachineType.Grinder)}, a warrior hits with {warrior.Damage} instead of {blow}");
+        }
+        IEnumerator Place(BuilderMode.Plan plan, Vector2Int cell, string expected, Vector2Int? tried = null, string expectedThere = null)
+        {
+            builder.Begin(plan);
+            yield return null;
+            if (tried.HasValue) RequireCaption(tried.Value, expectedThere);
+            RequireCaption(cell, expected);
+            Require(builder.TryPlace(), $"{plan.Title} was not placed at {cell}: {BaseGrid.Check(cell, plan.Prefab.Size, plan.Moved)}");
+        }
+        void RequireCaption(Vector2Int cell, string expected)
+        {
+            string[] caption = CaptionAt(cell).Split('\n');
+            Require((caption.Length > 1 ? caption[1] : null) == expected, $"At {cell} the caption must promise '{expected}', it is '{string.Join("|", caption)}'");
+        }
+        IEnumerator Move(BaseBuilding thing, Vector2Int cell)
+        {
+            builder.Move(thing);
+            yield return null;
+            builder.Cell = cell;
+            Require(builder.TryPlace(), $"{thing.Title} was not moved to {cell}: {BaseGrid.Check(cell, thing.Size, thing)}");
+        }
+
+        yield return Place(master.PlanOf(MachineType.Grinder), new Vector2Int(3, 3), null);
+        RequireBonus(0, "Alone");
+        yield return Place(master.PlanOf(MachineType.Press), new Vector2Int(5, 3), Loc.F("Рядом: {0} (+{1} %)", grinder, 10), new Vector2Int(5, 5), null); // a corner first
+        RequireBonus(10, "Beside the press");
+        yield return Place(tables.Plan, new Vector2Int(3, 5), Loc.F("Рядом: {0} (каждому +{1} %)", grinder, 10));
+        RequireBonus(20, "With a table too");
+        yield return Place(tables.Plan, new Vector2Int(1, 3), null);
+        RequireBonus(20, "With a second table");
+
+        // The press touches the grinder and a table now.
+        BaseBuilding press = master.GetMachine(MachineType.Press);
+        builder.Move(press);
+        yield return null;
+        RequireCaption(new Vector2Int(5, 4), Loc.F("Рядом: {0} (+{1} %)", $"{grinder}, {table}", 20));
+        Require(builder.TryPlace(), "The press was not moved");
+        RequireBonus(20, "With the press moved along it");
+        Require(DungeonMaster.NeighbourBonus(MachineType.Press) == 20 && DungeonMaster.BonusOf(MachineType.Press) == Mathf.Ceil(pieces * 1.2f), $"The press between the grinder and a table gives {DungeonMaster.BonusOf(MachineType.Press)}");
+        yield return CheckTapes(new[] { (press.Cells, new RectInt(3, 3, 2, 2)), (press.Cells, new RectInt(3, 5, 2, 2)), (new RectInt(3, 3, 2, 2), new RectInt(3, 5, 2, 2)), (new RectInt(1, 3, 2, 2), new RectInt(3, 3, 2, 2)) });
+
+        // The row of the grinder in the window of the dungeon master.
+        var desktop = Object.FindFirstObjectByType<Desktop>();
+        var window = (DesktopWindow)Field(desktop, "_dungeonMasterWindow");
+        desktop.Open(window);
+        window.GetComponentInChildren<TabStrip>(true).Open(1);
+        yield return new WaitForSecondsRealtime(0.4f);
+        string row = window.GetComponentsInChildren<ShopRow>().Single(each => each.Title.text == grinder).Details.text;
+        string expectedRow = Loc.F(master.Machines[(int)MachineType.Grinder].Effect, percent * 1.2f) + "\n" + Loc.F("уровень {0}/{1}, соседи +{2} %", 1, master.MaxMachineLevel, 20);
+        Require(row == expectedRow, $"The row of the grinder is '{row}' instead of '{expectedRow}'");
+        desktop.Close(window);
+
+        yield return Move(press, new Vector2Int(8, 3));
+        RequireBonus(10, "Without the press");
+        Require(DungeonMaster.BonusOf(MachineType.Press) == pieces, $"The press alone gives {DungeonMaster.BonusOf(MachineType.Press)} instead of {pieces}");
+
+        // Three more tables: the four are removed, one big table takes their place.
+        foreach (Vector2Int cell in new[] { new Vector2Int(5, 5), new Vector2Int(3, 7), new Vector2Int(5, 7) })
+        {
+            builder.Begin(tables.Plan);
+            yield return null;
+            builder.Cell = cell;
+            Require(builder.TryPlace(), $"A table was not placed at {cell}");
+        }
+        BaseBuilding big = tables.Standing.Single(each => each.Cell == new Vector2Int(3, 5));
+        Require(tables.IsBig(big), "Four tables beside the grinder have not become a big one");
+        RequireBonus(10, "Beside the big table");
+        yield return Move(tables.Standing.Single(each => each.Cell == new Vector2Int(1, 3)), new Vector2Int(1, 7));
+        RequireBonus(10, "Beside only the big table");
+        yield return Move(big, new Vector2Int(3, 8));
+        RequireBonus(0, "Without neighbours");
+        yield return CheckTapes(Array.Empty<(RectInt, RectInt)>());
+        Debug.Log("[BehaviorPlayCheck] neighbours make machines stronger");
+    }
+
+    /// <summary>From every side of the camera: one strip before the feet of machines that stand side by side, two at the ends of the border when one stands behind the other.</summary>
+    private static IEnumerator CheckTapes((RectInt a, RectInt b)[] pairs)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            CameraManager.Instance.TurnView(1);
+            yield return null;
+            yield return null;
+            int side = CameraManager.Instance.ViewSide;
+            var laid = ((List<GameObject>)Field(DungeonMaster.Current.GetComponent<NeighbourTapes>(), "_laid")).Select(tape => tape.transform.position - BaseGrid.ToWorld(Vector2Int.zero, 0)).ToList();
+            int expected = 0;
+            foreach (var (a, b) in pairs)
+            {
+                Vector2 from = Vector2.Max(a.min, b.min), to = Vector2.Min(a.max, b.max);
+                bool isBeside = (from.x == to.x) == (side % 2 == 0); // the border goes away from the camera
+                expected += isBeside ? 1 : 2;
+                foreach (Vector2 place in isBeside ? new[] { (from + to) / 2f } : new[] { from, to })
+                    Require(laid.Any(tape => Vector2.Distance(new Vector2(tape.x, tape.z), place) < 0.25f && tape.y < 0.1f), $"From side {side} there is no tape at {place} between {a} and {b}, only at {string.Join(" ", laid.Select(tape => tape.ToString("F1")))}");
+            }
+            Require(laid.Count == expected, $"From side {side} {laid.Count} strips lie on the floor instead of {expected}");
+        }
+    }
+
     // ===== Sound: the game keeps when every event was heard last, only reflection can see it =====
 
     private static object Field(object owner, string name) => owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(owner);
+
+    private static void SetField(object owner, string name, object value) => owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(owner, value);
 
     private static object Player => typeof(Sound).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
 

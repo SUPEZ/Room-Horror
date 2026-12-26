@@ -15,10 +15,10 @@ using Object = UnityEngine.Object;
 using static PlayCheck;
 
 /// <summary>
-/// Drags, resizes and reads the windows of the desktop in Play Mode (docs-roomhorror/specs/desktop-ui.md, UI-1…UI-7 and UI-9…UI-12),
-/// walks over the tree of upgrades (docs-roomhorror/specs/upgrades.md, UPG-1…UPG-8, UPG-13 and UPG-15)
-/// over the window of the automation (docs-roomhorror/specs/automation.md, AUT-1…AUT-3)
-/// and over the tab «Поведение» (docs-roomhorror/specs/behavior.md, BHV-1, BHV-2, BHV-4, BHV-5, BHV-9 and BHV-13).
+/// Drags, resizes and reads the windows of the desktop in Play Mode (docs-roomhorror/specs/desktop-ui.md, UI-1…UI-12, UI-18, UI-19 and UI-21),
+/// walks over the tree of upgrades (upgrades.md, UPG-1…UPG-8, UPG-13 and UPG-15), over the windows of the automation (automation.md, AUT-1…AUT-3),
+/// of the behaviour (behavior.md, BHV-1…BHV-5, BHV-9, BHV-13 and BHV-14) and of the round (CND-1, CND-5, ENM-8), over the tab of the souls (SOU-1, SOU-3),
+/// the empty journal (JRN-8) and the altar and the shop (PLC-8, PLC-9).
 /// Run it from the menu or with -batchmode -executeMethod WindowPlayCheck.Run. It uses its own save slot.
 /// </summary>
 [InitializeOnLoad]
@@ -33,6 +33,8 @@ public static class WindowPlayCheck
     private static Desktop s_desktop;
     private static Canvas s_canvas;
     private static Camera s_camera;
+    // It stays at the base for the whole check: the window of the places closes together with its place.
+    private static RoundPlace s_altar;
 
     static WindowPlayCheck() => PlayCheck.Resume(nameof(WindowPlayCheck), CheckSlot, Check());
 
@@ -62,11 +64,17 @@ public static class WindowPlayCheck
         s_canvas.worldCamera = s_camera;
         yield return SetScreen(Screens[0], 0f);
         Home();
-        CameraManager.Instance.GetComponent<GameModes.ManipulatorMode>().SelectTribe();
+        Require(!Window("Resources").gameObject.activeSelf, "UI-12: the window of the resources is open at the start");
+        Selection.SelectTribe();
+        s_altar = Place("Altar");
         foreach (DesktopWindow window in Windows) s_desktop.Open(window);
+        s_altar.Click();
         yield return new WaitForSecondsRealtime(0.4f);
 
+        yield return CheckEmptyJournal();
         CheckResources();
+        yield return CheckStock();
+        yield return CheckResourceTip();
         yield return CheckLanguage();
         yield return CheckContents();
         yield return CheckRandomDrags();
@@ -74,13 +82,19 @@ public static class WindowPlayCheck
         yield return CheckScreenChanges();
         yield return CheckShare();
         yield return CheckIcons();
+        yield return CheckStartMenu();
         CheckStoredPlaces();
-        CheckOldWidth();
+        CheckOldSizes();
         yield return CheckReset();
+        yield return CheckSettingsTabs();
+        yield return CheckSquadOrder();
+        yield return CheckRoundChoice(); // before the upgrades: they make the boss richer
+        yield return CheckSouls();
         yield return CheckUpgrades();
         yield return CheckBehavior(); // before the automation: the hints name its nodes
         yield return CheckAutomation(); // after the upgrades: they need a tree with nothing learnt
         yield return CheckBehaviorWithAutomation();
+        yield return CheckPlaces(); // it takes the places away
         CheckMessageBox();
     }
 
@@ -99,6 +113,45 @@ public static class WindowPlayCheck
         }
         throw new InvalidOperationException($"{target} has no field {name}");
     }
+
+    private static GameModes.ManipulatorMode Selection => CameraManager.Instance.GetComponent<GameModes.ManipulatorMode>();
+
+    private static RoundPlace Place(string name)
+    {
+        var place = Object.Instantiate(AssetDatabase.LoadAssetAtPath<RoundPlace>($"Assets/Prefabs/Finds/{name}.prefab"));
+        place.Setup(RoundLayout.MaxLength, false, _ => 0);
+        return place;
+    }
+
+    /// <summary>What an icon or an item of the start menu opens.</summary>
+    private static List<(Button button, DesktopWindow window)> Launchers => Field<Array>(s_desktop, "_launchers").Cast<object>()
+        .Select(launcher => ((Button)Public(launcher, "Button"), (DesktopWindow)Public(launcher, "Window"))).ToList();
+
+    private static object Public(object target, string name) => target.GetType().GetField(name).GetValue(target);
+
+    private static IEnumerator SetLanguage(Loc.Language language)
+    {
+        GameSettings.Current.Language = language;
+        GameSettings.Save();
+        yield return new WaitForSecondsRealtime(0.6f); // the journal reads its round twice a second
+    }
+
+    /// <summary>Every text has the room it needs and nothing leaves the frame.</summary>
+    private static void FindMisfits(Component frame, string where, List<string> problems)
+    {
+        Render();
+        foreach (TMP_Text text in frame.GetComponentsInChildren<TMP_Text>())
+        {
+            if (string.IsNullOrEmpty(text.text)) continue;
+            Vector2 size = text.rectTransform.rect.size, needs = text.GetPreferredValues(text.text, size.x, 0f);
+            bool cut = text.overflowMode == TextOverflowModes.Ellipsis;
+            if ((!cut && needs.x > size.x + 1f) || needs.y > size.y + 1f) problems.Add($"{where}: {text.name} \"{text.text}\" needs {needs}, has {size}");
+        }
+        FindOutside(frame, where, problems);
+    }
+
+    private static void RequireFits(List<string> problems, string what) =>
+        Require(problems.Count == 0, what + " do not fit:\n" + string.Join("\n", problems.Distinct().Take(30)));
 
     private static Vector2 Minimum(DesktopItem item) => Field<Vector2>(item, "_minimumSize");
 
@@ -317,7 +370,7 @@ public static class WindowPlayCheck
             float scale = s_canvas.scaleFactor;
             float share = new[] { "Squad", "Dungeon Master", "Round" }.Sum(name => Window(name).Rect.width * Window(name).Rect.height) * scale * scale / (screen.x * screen.y);
             // A scale closer than 0.05 to a whole number is rounded to it for sharp letters, the area changes by the square.
-            // One percent more covers the home sizes, which add up to 238080 units and not exactly to 238000.
+            // One percent more covers the home sizes, which do not add up to exactly the area the game counts with.
             float tolerance = Mathf.Approximately(scale, Mathf.Round(scale)) ? Mathf.Pow(1f + 0.05f / (scale - 0.05f), 2f) - 1f + 0.01f : 0.01f;
             bool limited = scale >= Mathf.Min(screen.x / 480f, screen.y / 330f) - 0.001f;
             Debug.Log($"[WindowPlayCheck] {screen.x}x{screen.y}, asked {size:P0}: {share:P1} at scale {scale:0.00}{(limited ? " (limit of the screen)" : "")}");
@@ -334,9 +387,7 @@ public static class WindowPlayCheck
         var scrolled = new HashSet<string>();
         foreach (var language in new[] { Loc.Language.Russian, Loc.Language.English })
         {
-            GameSettings.Current.Language = language;
-            GameSettings.Save();
-            yield return new WaitForSecondsRealtime(0.3f);
+            yield return SetLanguage(language);
             foreach (string state in new[] { "smallest", "home", "maximised" })
             {
                 Home();
@@ -385,7 +436,7 @@ public static class WindowPlayCheck
     }
 
     /// <summary>Everything drawn in a window, cut by its masks, stays inside the frame.</summary>
-    private static void FindOutside(DesktopWindow window, string where, List<string> problems)
+    private static void FindOutside(Component window, string where, List<string> problems)
     {
         Transform root = window.transform;
         Rect frame = ((RectTransform)root).rect;
@@ -429,9 +480,7 @@ public static class WindowPlayCheck
         Toggle[] languages = Field<Toggle[]>(Window("Settings").GetComponent<SettingsWindow>(), "_languages");
         foreach (var language in new[] { Loc.Language.English, Loc.Language.Russian })
         {
-            GameSettings.Current.Language = language; // not through the window of the settings
-            GameSettings.Save();
-            yield return new WaitForSecondsRealtime(0.4f);
+            yield return SetLanguage(language); // not through the window of the settings
             Require(languages[(int)language].isOn && !languages[1 - (int)language].isOn, $"the settings window does not show {language}");
 
             List<string> texts = s_desktop.GetComponentsInChildren<TMP_Text>().Select(text => text.text).ToList();
@@ -476,10 +525,7 @@ public static class WindowPlayCheck
         int number = 0;
         foreach (DesktopIcon icon in Icons.Where(icon => icon.gameObject.activeSelf)) // some appear with an upgrade
         {
-            DesktopWindow window = Window(icon.name.Replace(" Icon", "") switch
-            {
-                "Данж-мастер" => "Dungeon Master", "Отряд" => "Squad", "Кон" => "Round", "Карта" => "Map", "Ресурсы" => "Resources", "Улучшения" => "Upgrades", "Автоматизация" => "Automation", _ => "Settings"
-            });
+            DesktopWindow window = Launchers.Single(launcher => launcher.button.transform == icon.transform).window;
 
             Vector2 from = ToScreen(icon, icon.Rect.center);
             Rect before = icon.Rect;
@@ -505,6 +551,30 @@ public static class WindowPlayCheck
         foreach (DesktopWindow window in Windows) s_desktop.Open(window);
     }
 
+    private static IEnumerator CheckStartMenu()
+    {
+        yield return SetScreen(Screens[0], 0f);
+        Home();
+        foreach (DesktopWindow window in Windows) s_desktop.Close(window);
+        var menu = (RectTransform)s_desktop.transform.Find("Start Menu");
+        Button start = Field<Button>(s_desktop, "_startButton");
+        foreach (string name in new[] { "Dungeon Master", "Upgrades", "Behavior", "Journal", "Squad", "Round", "Map", "Resources", "Settings" })
+        {
+            DesktopWindow window = Window(name);
+            List<Button> buttons = Launchers.Where(launcher => launcher.window == window).Select(launcher => launcher.button).ToList();
+            Require(buttons.Any(button => button.GetComponent<DesktopIcon>()), $"the desktop has no icon for {window.name}");
+            Button item = buttons.FirstOrDefault(button => button.transform.IsChildOf(menu));
+            Require(item, $"the start menu has no item for {window.name}");
+            Click(start);
+            Require(menu.gameObject.activeSelf, "the start button does not open its menu");
+            Click(item);
+            Require(window.gameObject.activeSelf && !menu.gameObject.activeSelf, $"«{item.name}» of the start menu does not open {window.name}");
+            s_desktop.Close(window);
+        }
+
+        foreach (DesktopWindow window in Windows) s_desktop.Open(window);
+    }
+
     // ===== UI-7 =====
 
     private static void CheckStoredPlaces()
@@ -513,6 +583,7 @@ public static class WindowPlayCheck
             window.Put(new Rect(window.Area.min + new Vector2(23f, 17f), Minimum(window) + new Vector2(11f, 7f)));
         DesktopItem[] items = Windows.Cast<DesktopItem>().Concat(Icons).ToArray();
         List<Rect> stored = items.Select(item => item.Rect).ToList();
+        GameSettings.Current.SquadFirst = CharacterRoleType.Scientist; // UI-21: kept between starts too
 
         // Through the real storage and back, the settings of the player are returned in the same frame.
         const string key = "RoomHorror.Settings";
@@ -538,11 +609,14 @@ public static class WindowPlayCheck
         for (int i = 0; i < items.Length; i++)
             Require(Vector2.Distance(items[i].Rect.position, stored[i].position) < 0.51f && Vector2.Distance(items[i].Rect.size, stored[i].size) < Epsilon,
                 $"{items[i].name} is not where it was left: {items[i].Rect} instead of {stored[i]}");
+        Require(GameSettings.Current.SquadFirst == CharacterRoleType.Scientist, $"UI-21: the first role of the squad is forgotten: {GameSettings.Current.SquadFirst}");
+        GameSettings.Current.SquadFirst = CharacterRoleType.Warrior;
+        GameSettings.Save();
     }
 
-    /// <summary>The window of the resources was made for three of them, the one of the automation for five rows.
-    /// A player who has only moved them sees today's sizes, a chosen size stays.</summary>
-    private static void CheckOldWidth()
+    /// <summary>The window of the resources was made for three of them. A player who has only moved it sees today's width, a chosen size stays.
+    /// The window of the automation cannot be lower than it is now: an older height is raised by its minimum.</summary>
+    private static void CheckOldSizes()
     {
         const string key = "RoomHorror.Settings";
         bool had = PlayerPrefs.HasKey(key);
@@ -553,8 +627,7 @@ public static class WindowPlayCheck
             foreach ((string name, Vector2 before, Vector2 after) in new[]
             {
                 ("Resources Window", new Vector2(356f, 74f), new Vector2(471f, 74f)), ("Resources Window", new Vector2(300f, 74f), new Vector2(300f, 74f)),
-                ("Map Window", new Vector2(356f, 272f), new Vector2(356f, 272f)),
-                ("Automation Window", new Vector2(340f, 272f), new Vector2(340f, 184f)), ("Automation Window", new Vector2(340f, 250f), new Vector2(340f, 250f))
+                ("Map Window", new Vector2(356f, 272f), new Vector2(356f, 272f))
             })
             {
                 var old = new GameSettings.Data();
@@ -571,8 +644,13 @@ public static class WindowPlayCheck
         }
         var home = Field<ScreenPlace>(Window("Resources"), "_home");
         Require(home.Size.x == 471f, $"the window of the resources is {home.Size.x} wide at first, GameSettings gives 471 to old places");
-        home = Field<ScreenPlace>(Window("Automation"), "_home");
-        Require(home.Size.y == 184f, $"the window of the automation is {home.Size.y} high at first, GameSettings gives 184 to old places");
+
+        DesktopWindow automation = Window("Automation");
+        foreach (float height in new[] { 184f, 250f, 272f })
+        {
+            automation.Put(new Rect(automation.Area.min + new Vector2(40f, 50f), new Vector2(340f, height)));
+            Require(Mathf.Approximately(automation.Rect.height, Minimum(automation).y), $"the window of the automation of the old height {height} is {automation.Rect.height} high");
+        }
     }
 
     // ===== UI-11 =====
@@ -590,6 +668,389 @@ public static class WindowPlayCheck
         for (int i = 0; i < items.Length; i++)
             Require(Vector2.Distance(items[i].Rect.position, home[i].position) < Epsilon && Vector2.Distance(items[i].Rect.size, home[i].size) < Epsilon,
                 $"{items[i].name} did not return: {items[i].Rect} instead of {home[i]}");
+    }
+
+    // ===== JRN-8 =====
+
+    private static IEnumerator CheckEmptyJournal()
+    {
+        DesktopWindow window = Window("Journal");
+        var view = window.GetComponent<JournalWindow>();
+        foreach (var language in new[] { Loc.Language.English, Loc.Language.Russian })
+        {
+            yield return SetLanguage(language);
+            string hint = Field<TMP_Text>(view, "_hint").text;
+            Require(hint == Loc.T("Записывать пока нечего"), $"the journal before the first round says «{hint}»");
+            Transform list = Field<Button>(view, "_rowTemplate").transform.parent;
+            Require(list.GetComponentsInChildren<Button>().Length == 0, "the journal has rows before the first round");
+            Require(Field<TMP_Text>(view, "_iconLabel").text == Loc.T("Журнал"), $"the icon of the empty journal is «{Field<TMP_Text>(view, "_iconLabel").text}»");
+        }
+    }
+
+    // ===== UI-18, UI-19 =====
+
+    private static readonly ResourceType[] Stocked = Price.Types.Append(ResourceType.Souls).ToArray();
+
+    private static void RequireStock(Component place, string where)
+    {
+        ResourceUiView[] cells = place.GetComponentsInChildren<ResourceUiView>();
+        Require(cells.Select(cell => cell.ResourceType).OrderBy(type => type).SequenceEqual(Stocked.OrderBy(type => type)),
+            $"{where} has other cells: " + string.Join(", ", cells.Select(cell => cell.ResourceType)));
+        foreach (ResourceUiView cell in cells)
+        {
+            int amount = CollectedResourcesManager.Instance.GetAmount(cell.ResourceType);
+            string shown = Field<TMP_Text>(cell, "_amountText").text;
+            Require(shown == amount.ToString() || Field<bool>(cell, "_shortAmount") && amount > 99999 && shown == Loc.F("{0}к", amount / 1000),
+                $"{where} shows {shown} of {cell.ResourceType}, the stock has {amount}");
+            Require(Field<Image>(cell, "_iconImage").sprite && Field<Image>(cell, "_iconImage").enabled, $"{where}: {cell.ResourceType} has no picture");
+        }
+    }
+
+    private static IEnumerator CheckStock()
+    {
+        var taskbar = (RectTransform)s_desktop.transform.Find("Taskbar");
+        var tray = (RectTransform)taskbar.Find("Tray");
+        RequireStock(tray, "the taskbar");
+        foreach (ResourceType type in Stocked) CollectedResourcesManager.Instance.AddResource(type, 7);
+        RequireStock(tray, "the taskbar after the stock has grown");
+
+        // The widest numbers, so the stock takes the most room.
+        foreach (ResourceType type in Stocked) CollectedResourcesManager.Instance.AddResource(type, 123000);
+        var problems = new List<string>();
+        foreach (var language in new[] { Loc.Language.Russian, Loc.Language.English })
+        {
+            yield return SetLanguage(language);
+            foreach (Vector2Int screen in Screens)
+            foreach (float size in new[] { 0.1f, 0.8f, 0f })
+            {
+                yield return SetScreen(screen, size);
+                string where = $"{language}, {screen.x}x{screen.y}, size {size}";
+                FindMisfits(taskbar, where, problems);
+                Rect stock = In(taskbar, tray, tray.rect);
+                foreach (ResourceUiView cell in tray.GetComponentsInChildren<ResourceUiView>())
+                    if (!Contains(stock, In(taskbar, cell.transform, ((RectTransform)cell.transform).rect))) problems.Add($"{where}: {cell.ResourceType} leaves the tray");
+                foreach (Button task in taskbar.Find("Tasks").GetComponentsInChildren<Button>())
+                {
+                    // Buttons that the mask of their row hides do not count.
+                    var row = (RectTransform)task.transform.parent;
+                    Rect button = In(taskbar, task.transform, ((RectTransform)task.transform).rect);
+                    float right = row.GetComponent<RectMask2D>() ? Mathf.Min(button.xMax, In(taskbar, row, row.rect).xMax) : button.xMax;
+                    if (right > stock.xMin + 1f) problems.Add($"{where}: the button of {task.name} lies under the stock, {right} > {stock.xMin}");
+                }
+            }
+        }
+
+        foreach (ResourceType type in Stocked) CollectedResourcesManager.Instance.TrySpendResource(type, 123007);
+        yield return SetLanguage(Loc.Language.Russian);
+        yield return SetScreen(Screens[0], 0f);
+        Home();
+        RequireFits(problems, "the stock and the buttons of the taskbar");
+    }
+
+    private static IEnumerator CheckResourceTip()
+    {
+        var tip = s_desktop.GetComponentInChildren<ResourceTip>(true);
+        var group = Field<CanvasGroup>(tip, "_group");
+        var frame = (RectTransform)tip.transform;
+        Require(group.alpha == 0f, "the tip of the resources is seen while nothing is pointed at");
+
+        // The pointer of a batch run cannot be moved, so the dungeon master is: close to the camera, nothing gets between.
+        Transform master = DungeonMaster.Current.transform;
+        Vector3 home = master.position;
+        var body = master.GetComponentInChildren<BoxCollider>();
+        master.position += CameraManager.Instance.mainCamera.ScreenPointToRay(Input.mousePosition).GetPoint(3f) - body.bounds.center;
+        Physics.SyncTransforms();
+        float end = Time.realtimeSinceStartup + 3f;
+        while (group.alpha < 1f)
+        {
+            Require(Time.realtimeSinceStartup < end, "the pointer rests on the dungeon master and there is no tip");
+            yield return null;
+        }
+        RequireStock(tip, "the tip");
+        master.position = home;
+        Physics.SyncTransforms();
+        yield return null;
+        yield return null;
+        Require(group.alpha == 0f, "the tip stays after the pointer has left the dungeon master");
+
+        var problems = new List<string>();
+        foreach (var language in new[] { Loc.Language.Russian, Loc.Language.English })
+        {
+            yield return SetLanguage(language);
+            foreach (Vector2Int screen in Screens)
+            foreach (float size in new[] { 0.1f, 0.8f, 0f })
+            {
+                yield return SetScreen(screen, size);
+                string where = $"{language}, {screen.x}x{screen.y}, size {size}";
+                foreach (Vector2 pointer in new[] { Vector2.zero, new Vector2(screen.x, 0f), new Vector2(0f, screen.y), screen, (Vector2)screen / 2f })
+                {
+                    tip.Place(pointer);
+                    var area = (RectTransform)frame.parent;
+                    Require(Contains(area.rect, In(area, frame, frame.rect)), $"the tip leaves the screen at {pointer}, {where}");
+                }
+                FindMisfits(tip, where, problems);
+            }
+        }
+
+        yield return SetLanguage(Loc.Language.Russian);
+        yield return SetScreen(Screens[0], 0f);
+        Home();
+        RequireFits(problems, "the texts of the tip");
+    }
+
+    // ===== UI-8 =====
+
+    private static IEnumerator CheckSettingsTabs()
+    {
+        yield return Alone("Settings");
+        DesktopWindow window = Window("Settings");
+        var view = window.GetComponent<SettingsWindow>();
+        Component One(string name) => Field<object>(view, name) is Component control ? control : (Slider)Public(Field<object>(view, name), "Slider");
+        Toggle[] languages = Field<Toggle[]>(view, "_languages");
+        var pages = new (string caption, Component[] controls)[]
+        {
+            ("Интерфейс", new[] { languages[0], languages[1], One("_interfaceSize"), One("_automaticSize"), One("_snapping"), One("_resetPlaces") }),
+            ("Экран", new[] { One("_smallerResolution"), One("_biggerResolution"), One("_resolution"), One("_fullScreen"), One("_applyScreen"), One("_vSync"), One("_brightness") }),
+            ("Звук", new[] { One("_volume") }),
+            ("Камера", new[] { One("_cameraSpeed"), One("_cameraSmoothness"), One("_zoomStep") })
+        };
+        var tabs = window.GetComponentInChildren<TabStrip>(true);
+        Button[] buttons = Field<Button[]>(tabs, "_tabs");
+        Require(buttons.Length == pages.Length, $"the parameters have {buttons.Length} tabs");
+        for (int i = 0; i < pages.Length; i++)
+        {
+            Click(buttons[i]);
+            yield return null;
+            Require(buttons[i].GetComponentInChildren<TMP_Text>().text == Loc.T(pages[i].caption), $"tab {i} of the parameters is not «{pages[i].caption}»");
+            for (int j = 0; j < pages.Length; j++)
+                foreach (Component control in pages[j].controls)
+                    Require(control.gameObject.activeInHierarchy == (i == j), $"{control.name} is {(i == j ? "missing on" : "seen on the wrong")} tab «{pages[i].caption}»");
+        }
+        tabs.Open(0);
+    }
+
+    private static IEnumerator Alone(string name)
+    {
+        yield return SetScreen(Screens[0], 0f);
+        Home();
+        foreach (DesktopWindow other in Windows) s_desktop.Close(other);
+        s_desktop.Open(Window(name));
+        yield return new WaitForSecondsRealtime(0.4f);
+    }
+
+    // ===== UI-21 =====
+
+    private static IEnumerator CheckSquadOrder()
+    {
+        yield return Alone("Squad");
+        DesktopWindow window = Window("Squad");
+        var view = window.GetComponent<SquadWindow>();
+        Button first = Field<Button>(view, "_first");
+        PopupMenu menu = Field<PopupMenu>(view, "_menu");
+        var roles = new (CharacterRoleType role, string name)[]
+        {
+            (CharacterRoleType.Worker, "рабочие"), (CharacterRoleType.Scout, "разведчики"), (CharacterRoleType.Scientist, "учёные"),
+            (CharacterRoleType.Warrior, "воины"), (CharacterRoleType.Guard, "броневые"), (CharacterRoleType.Medic, "клейщики")
+        };
+        Selection.SelectTribe();
+        yield return new WaitForSecondsRealtime(0.3f);
+
+        void RequireOrder(int chosen)
+        {
+            List<GameObject> expected = Selection.SelectedUnits.OrderBy(unit =>
+            {
+                // The others keep the order of the roles as the game counts them, the armoured ones stand with the fighters.
+                CharacterRoleType role = unit.GetComponent<CharacterRoleProfile>().Role;
+                return role == roles[chosen].role ? -1f : role == CharacterRoleType.Guard ? (float)CharacterRoleType.Warrior + 0.5f : (float)role;
+            }).ToList();
+            List<GameObject> shown = window.GetComponentsInChildren<HeroSelectionItemView>().Select(card => card.Unit).ToList();
+            string Told(List<GameObject> units) => string.Join(" ", units.Select(unit => unit.GetComponent<CharacterRoleProfile>().Role));
+            Require(shown.SequenceEqual(expected), $"with «{roles[chosen].name}» first the cards are {Told(shown)} instead of {Told(expected)}");
+            Require(first.gameObject.activeInHierarchy && first.GetComponentInChildren<TMP_Text>().text == Loc.F("Сначала: {0}", Loc.T(roles[chosen].name)),
+                $"the button of the first role says «{first.GetComponentInChildren<TMP_Text>().text}»");
+        }
+
+        RequireOrder(3); // fighters until the player has chosen
+        foreach (int chosen in new[] { 0, 2, 3 })
+        {
+            Click(first);
+            yield return null;
+            Require(menu.IsOpen, "the button of the first role does not open its menu");
+            Button[] commands = Field<RectTransform>(menu, "_list").GetComponentsInChildren<Button>();
+            Require(roles.All(one => commands.Any(command => command.name == Loc.T(one.name))), "the menu of the first role: " + string.Join(", ", commands.Select(command => command.name)));
+            Click(commands.First(command => command.name == Loc.T(roles[chosen].name)));
+            if (menu.IsOpen) menu.Close();
+            yield return new WaitForSecondsRealtime(0.3f);
+            Require(GameSettings.Current.SquadFirst == roles[chosen].role, $"«{roles[chosen].name}» is not chosen: {GameSettings.Current.SquadFirst}");
+            RequireOrder(chosen);
+        }
+
+        Selection.Select(Selection.SelectedUnits[0]);
+        yield return new WaitForSecondsRealtime(0.3f);
+        Require(!first.gameObject.activeSelf, "one card has the button of the first role");
+        Selection.SelectTribe();
+    }
+
+    // ===== CND-1, CND-5, ENM-8 =====
+
+    private static IEnumerator CheckRoundChoice()
+    {
+        yield return Alone("Round");
+        DesktopWindow window = Window("Round");
+        var view = window.GetComponent<RoundWindow>();
+        var distance = Field<Slider>(view, "_distance");
+        var conditions = Field<Toggle[]>(view, "_conditions");
+        var names = Field<TMP_Text[]>(view, "_conditionNames");
+        var caption = Field<TMP_Text>(view, "_conditionsCaption");
+        var threat = Field<TMP_Text>(view, "_threat");
+
+        Require(SaveSlot.Current.RoundsWon == 0 && caption.text == Loc.T("Условия откроются после первого босса"), $"before the first boss the window says «{caption.text}»");
+        foreach (Toggle toggle in conditions)
+        {
+            Click(toggle.targetGraphic);
+            Require(!toggle.interactable && !toggle.isOn, $"{toggle.name} can be chosen before the first boss");
+        }
+
+        SaveSlot.Current.RoundsWon = 1;
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(caption.text == Loc.T("Условия") && conditions.Length == 3 && conditions.All(toggle => toggle.interactable), $"after the first boss: «{caption.text}»");
+        foreach (var (i, title, percent) in new[] { (0, "Толпа", 60), (1, "Злой босс", 40), (2, "Два босса", 100) })
+            Require(names[i].text == Loc.F("{0}: +{1} %", Loc.T(title), percent), $"condition {i} is called «{names[i].text}»");
+
+        float before = distance.value;
+        foreach (var (length, kinds) in new[]
+        {
+            (29, "коробка"), (30, "коробка, шустрый"), (49, "коробка, шустрый"), (50, "коробка, шустрый, стрелок"),
+            (75, "коробка, шустрый, стрелок, взрывной"), (100, "коробка, шустрый, стрелок, взрывной, щитоносец")
+        })
+        {
+            distance.value = length;
+            Require(threat.text.StartsWith(Loc.F("Враги: {0}", kinds) + "\n"), $"the enemies of {length} cells: {threat.text}");
+        }
+
+        // The numbers of the specification for 100 cells, checked in the frame of the click.
+        foreach (var (click, enemies, cardboard, iron, circuits, souls) in new[]
+        {
+            (-1, 3, 400, 50, 20, 1), (0, 6, 640, 80, 32, 11), (1, 6, 800, 100, 40, 21), (2, 6, 1200, 150, 60, 31)
+        })
+        {
+            if (click >= 0) Click(conditions[click].targetGraphic);
+            string[] lines = threat.text.Split('\n');
+            Require(lines[1].StartsWith(Loc.F("В комнате: {0}, здоровье и урон: ×{1:0.0#}", enemies, 1.96f)) && lines[2] == Loc.F("За босса: {0}, душ: {1}", new Price(cardboard, iron, circuits), souls),
+                $"after {click + 1} conditions: {threat.text}");
+        }
+
+        var problems = new List<string>();
+        window.Put(new Rect(window.Rect.position, Minimum(window)));
+        foreach (var language in new[] { Loc.Language.English, Loc.Language.Russian })
+        {
+            yield return SetLanguage(language);
+            FindMisfits(window, $"{language}, all conditions", problems);
+        }
+        RequireFits(problems, "texts of the round");
+
+        foreach (Toggle toggle in conditions) toggle.isOn = false;
+        distance.value = before;
+        SaveSlot.Current.RoundsWon = 0;
+    }
+
+    // ===== SOU-1, SOU-3 =====
+
+    private static IEnumerator CheckSouls()
+    {
+        yield return Alone("Dungeon Master");
+        DesktopWindow window = Window("Dungeon Master");
+        var tabs = window.GetComponentInChildren<TabStrip>(true);
+        Button[] buttons = Field<Button[]>(tabs, "_tabs");
+        Require(buttons.Length == 4, $"the dungeon master has {buttons.Length} tabs");
+        Click(buttons[3]);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(buttons[3].GetComponentInChildren<TMP_Text>().text == Loc.T("Души"), "the fourth tab is not «Души»");
+
+        int Souls() => CollectedResourcesManager.Instance.GetAmount(ResourceType.Souls);
+        CollectedResourcesManager.Instance.TrySpendResource(ResourceType.Souls, Souls());
+        var names = new[] { ("Злость", "+{0:0.#} % к урону"), ("Живучесть", "+{0:0.#} % к здоровью"), ("Сноровка", "+{0:0.#} % к добыче"), ("Прыть", "+{0:0.#} % к ходьбе") };
+
+        IEnumerator RequireRows(int[] levels, float[] now, float[] next, int[] prices, bool enough)
+        {
+            yield return new WaitForSecondsRealtime(0.4f);
+            ShopRow[] rows = window.GetComponentsInChildren<ShopRow>();
+            Require(rows.Length == 4, $"the tab of the souls has {rows.Length} rows");
+            for (int i = 0; i < 4; i++)
+            {
+                (string title, string effect) = names[i];
+                Require(rows[i].Title.text == Loc.F("{0}, уровень {1}", Loc.T(title), levels[i]), $"row {i}: {rows[i].Title.text}");
+                string details = Loc.F("сейчас {0}", Loc.F(effect, now[i])) + "\n" + Loc.F("дальше {0}", Loc.F(effect, next[i]));
+                Require(rows[i].Details.text == details, $"row {i}: {rows[i].Details.text} instead of {details}");
+                var price = (TMP_Text)Public(Field<object>(rows[i], "_souls"), "Amount");
+                Require(price.gameObject.activeInHierarchy && price.text == prices[i].ToString(), $"row {i} costs {price.text} instead of {prices[i]}");
+                bool red = price.color.r > 0.5f && price.color.g < 0.1f;
+                Require(rows[i].Buy.interactable == enough && red != enough, $"row {i} with {Souls()} souls: button {rows[i].Buy.interactable}, price {price.color}");
+            }
+            Require(window.GetComponentsInChildren<TMP_Text>().Any(text => text.text == Loc.F("Душ: {0}", Souls())), "the tab does not say how many souls there are");
+        }
+
+        var zero = new float[4];
+        var one = new[] { 5f, 5f, 5f, 3.5f };
+        yield return RequireRows(new int[4], zero, one, new[] { 4, 4, 4, 4 }, false);
+        CollectedResourcesManager.Instance.AddResource(ResourceType.Souls, 4);
+        yield return RequireRows(new int[4], zero, one, new[] { 4, 4, 4, 4 }, true);
+
+        SaveSlot.Current.SoulLevels = new List<int> { 20, 30, 1, 10 };
+        yield return RequireRows(new[] { 20, 30, 1, 10 }, new[] { 100f, 150f, 5f, 25.8f }, new[] { 105f, 155f, 10f, 27.5f }, new[] { 78, 343, 5, 18 }, false);
+
+        var problems = new List<string>();
+        window.Put(new Rect(window.Rect.position, Minimum(window)));
+        foreach (var language in new[] { Loc.Language.English, Loc.Language.Russian })
+        {
+            yield return SetLanguage(language);
+            FindMisfits(window, $"{language}, souls", problems);
+        }
+        RequireFits(problems, "texts of the souls");
+        SaveSlot.Current.SoulLevels = new List<int>();
+        tabs.Open(0);
+    }
+
+    // ===== PLC-8, PLC-9 =====
+
+    private static IEnumerator CheckPlaces()
+    {
+        yield return Alone("Settings"); // closes the rest
+        s_desktop.Close(Window("Settings"));
+        yield return SetScreen(Screens[1], 0.8f);
+        Home();
+        DesktopWindow window = Window("Place");
+        RoundPlace shop = Place("Shop");
+        var rows = window.GetComponentsInChildren<ShopRow>(true);
+        var problems = new List<string>();
+        var shown = new HashSet<string>();
+        foreach (var language in new[] { Loc.Language.English, Loc.Language.Russian })
+        {
+            yield return SetLanguage(language);
+            foreach (RoundPlace place in new[] { s_altar, shop })
+                for (int seed = 0; seed < 12; seed++)
+                {
+                    // Three of four gifts and of six deals, fresh, used up and for free.
+                    UnityEngine.Random.InitState(seed);
+                    place.Setup(RoundLayout.MaxLength, seed % 3 == 1, _ => seed % 3 == 1 ? RoundPlace.DealLimit : 0, seed % 3 == 2);
+                    place.Click();
+                    window.Put(new Rect(window.Rect.position, Minimum(window)));
+                    yield return null;
+                    foreach (ShopRow row in rows) shown.Add($"{language} {row.Title.text}");
+                    Require(window.gameObject.activeSelf && window.TitleBar.GetComponentInChildren<TMP_Text>().text == Loc.T(place == shop ? "Лавка" : "Алтарь"),
+                        $"the window of {place.Type} is titled «{window.TitleBar.GetComponentInChildren<TMP_Text>().text}»");
+                    RequireInside(window, "a click on a place");
+                    FindMisfits(window, $"{language}, {place.Type}, seed {seed}", problems);
+                }
+        }
+        Require(shown.Count >= 2 * (4 + 6), $"not every gift and deal was shown: {string.Join(" | ", shown)}");
+        RequireFits(problems, "texts of the altar and the shop");
+
+        Object.Destroy(shop.gameObject);
+        yield return new WaitForSecondsRealtime(0.4f);
+        Require(!window.gameObject.activeSelf, "the window stays after its place is gone");
+        Object.Destroy(s_altar.gameObject);
+        yield return SetScreen(Screens[0], 0f);
     }
 
     // ===== Upgrades =====
@@ -767,10 +1228,10 @@ public static class WindowPlayCheck
         ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, pointer, ExecuteEvents.scrollHandler);
     }
 
-    // ===== The tab «Поведение» =====
+    // ===== The window «Поведение» =====
 
-    private static DesktopWindow Master => Window("Dungeon Master");
-    private static GroupRow[] GroupRows => Master.GetComponentsInChildren<GroupRow>();
+    private static DesktopWindow Behavior => Window("Behavior");
+    private static GroupRow[] GroupRows => Behavior.GetComponentsInChildren<GroupRow>();
     private static string RoleName(CharacterRoleType role) => Loc.T(CharacterSpawner.Instance.GetRole(role).Title);
     private static string NodeName(UpgradeType type) => Loc.T(Upgrades.Current.Tree.Nodes.First(node => node.Type == type).Title);
     private static string Hint(GroupRow row) => Field<TMP_Text>(row, "_hint") is var hint && hint.gameObject.activeSelf ? hint.text : null;
@@ -801,7 +1262,7 @@ public static class WindowPlayCheck
     {
         Click(row.Choice);
         yield return null;
-        var menu = Field<PopupMenu>(Master.GetComponent<DungeonMasterWindow>(), "_menu");
+        var menu = Field<PopupMenu>(Behavior.GetComponent<BehaviorWindow>(), "_menu");
         Button command = Field<RectTransform>(menu, "_list").GetComponentsInChildren<Button>().FirstOrDefault(button => button.name == caption);
         Require(menu.IsOpen && command, $"the list of works has no «{caption}»");
         Require(command.interactable == isKnown, $"«{caption}» is {(command.interactable ? "not grey" : "grey")}");
@@ -810,38 +1271,28 @@ public static class WindowPlayCheck
         yield return new WaitForSecondsRealtime(0.4f);
     }
 
-    /// <summary>Every text of the tab has room in the smallest window, on both languages.</summary>
-    private static IEnumerator CheckTabTexts(string state)
+    /// <summary>Every text of the window has room when it is smallest, on both languages.</summary>
+    private static IEnumerator CheckGroupTexts(string state)
     {
-        var view = Master.GetComponent<DungeonMasterWindow>();
-        if (Master.IsMaximised) Master.ToggleMaximised();
-        Master.Put(new Rect(Master.Rect.position, Minimum(Master)));
+        var view = Behavior.GetComponent<BehaviorWindow>();
+        if (Behavior.IsMaximised) Behavior.ToggleMaximised();
+        Behavior.Put(new Rect(Behavior.Rect.position, Minimum(Behavior)));
         var problems = new List<string>();
         foreach (var language in new[] { Loc.Language.Russian, Loc.Language.English })
         {
-            GameSettings.Current.Language = language;
-            GameSettings.Save();
-            yield return new WaitForSecondsRealtime(0.4f);
+            yield return SetLanguage(language);
             view.enabled = false;
             // A long but ordinary mix of what the units of a group do.
             foreach (GroupRow row in GroupRows)
                 Field<TMP_Text>(row, "_activity").text = string.Join(", ", Loc.F("осматривают стены: {0}", 12), Loc.F("под управлением: {0}", 1), Loc.F("без места у стола: {0}", 12));
             yield return null;
-            Render();
-            foreach (TMP_Text text in Master.GetComponentsInChildren<TMP_Text>())
-            {
-                Vector2 size = text.rectTransform.rect.size, needs = text.GetPreferredValues(text.text, size.x, 0f);
-                bool cut = text.overflowMode == TextOverflowModes.Ellipsis;
-                if ((!cut && needs.x > size.x + 1f) || needs.y > size.y + 1f) problems.Add($"{language}, {state}: {text.name} \"{text.text}\" needs {needs}, has {size}");
-            }
-            FindOutside(Master, $"{language}, {state}", problems);
+            FindMisfits(Behavior, $"{language}, {state}", problems);
             view.enabled = true;
         }
 
-        GameSettings.Current.Language = Loc.Language.Russian;
-        GameSettings.Save();
-        Require(problems.Count == 0, "texts of the behaviour do not fit:\n" + string.Join("\n", problems.Distinct()));
-        Master.ToggleMaximised(); // all rows are seen again
+        yield return SetLanguage(Loc.Language.Russian);
+        RequireFits(problems, "texts of the behaviour");
+        Behavior.ToggleMaximised(); // all rows are seen again
         yield return new WaitForSecondsRealtime(0.4f);
     }
 
@@ -850,15 +1301,10 @@ public static class WindowPlayCheck
         yield return SetScreen(Screens[0], 0f);
         Home();
         foreach (DesktopWindow other in Windows) s_desktop.Close(other);
-        s_desktop.Open(Master);
+        Click(Launchers.First(launcher => launcher.window == Behavior && launcher.button.GetComponent<DesktopIcon>()).button);
+        Require(Behavior.gameObject.activeSelf, "the icon does not open the window of the behaviour");
+        Behavior.ToggleMaximised();
         yield return new WaitForSecondsRealtime(0.4f);
-        TabStrip tabs = Master.GetComponentInChildren<TabStrip>(true);
-        Button[] buttons = Field<Button[]>(tabs, "_tabs");
-        Require(buttons.Length == 4 && buttons[3].gameObject.activeInHierarchy, $"the dungeon master has {buttons.Length} tabs");
-        Click(buttons[3]);
-        Master.ToggleMaximised();
-        yield return new WaitForSecondsRealtime(0.4f);
-        Require(tabs.Current == 3 && buttons[3].GetComponentInChildren<TMP_Text>().text == Loc.T("Поведение"), "the fourth tab is not «Поведение»");
     }
 
     // BHV-1…BHV-5, UI-17. Runs while no node of the automation is learnt.
@@ -872,7 +1318,7 @@ public static class WindowPlayCheck
         string Titles() => string.Join(" | ", GroupRows.Select(row => row.Title.text));
         string expected = string.Join(" | ", Loc.F("{0}: {1}", RoleName(warrior), 1), Loc.F("{0}: {1}", RoleName(worker), 12), Loc.F("{0}: {1}", RoleName(scientist), 6));
         Require(Titles() == expected, $"the rows are {Titles()} instead of {expected}");
-        foreach (var (role, work, flees) in new[] { (warrior, "Всех, кроме босса", true), (worker, "Любой ресурс", false), (scientist, "Работать у стола", false) })
+        foreach (var (role, work, flees) in new[] { (warrior, "Всех, кроме босса", true), (worker, "Любой ресурс", false), (scientist, "Работать у стола", true) })
         {
             GroupRow row = Row(role);
             Require(Choice(row) == Loc.T(work) && row.Flees.isOn == flees && Activity(row) != "", $"the new group of {role}: {Choice(row)}, flees {row.Flees.isOn}, {Activity(row)}");
@@ -886,10 +1332,10 @@ public static class WindowPlayCheck
         SaveSlot.Current.Blueprints.Remove(MachineType.ScholarTable);
         yield return new WaitForSecondsRealtime(0.4f);
         Require(Hint(Row(scientist)) == Loc.T("чертёж стола лежит в подземелье"), $"no blueprint of the table: {Hint(Row(scientist))}");
-        yield return CheckTabTexts("no blueprint");
+        yield return CheckGroupTexts("no blueprint");
         SaveSlot.Current.Blueprints = blueprints;
         yield return new WaitForSecondsRealtime(0.4f);
-        Require(Hint(Row(scientist)) == Loc.T("стол ставится на вкладке «Станки»"), $"no table: {Hint(Row(scientist))}");
+        Require(Hint(Row(scientist)) == Loc.T("стол ставится в окне данж-мастера, вкладка «Станки»"), $"no table: {Hint(Row(scientist))}");
         Require(Activity(Row(scientist)).Contains(Loc.F("без места у стола: {0}", 6)), $"6 scientists and no table: {Activity(Row(scientist))}");
 
         // A small table seats one (ECO-16).
@@ -928,7 +1374,7 @@ public static class WindowPlayCheck
             yield return new WaitForSecondsRealtime(0.4f);
             Require(Row(worker, 2).Flees.isOn == flees && StoredGroup(worker, 2).Flees == flees && !StoredGroup(worker).Flees, $"a click has not switched «Убегать из боя» to {flees}");
         }
-        yield return CheckTabTexts("two groups");
+        yield return CheckGroupTexts("two groups");
 
         Click(Row(worker, 2).Remove);
         yield return new WaitForSecondsRealtime(0.4f);
@@ -938,7 +1384,7 @@ public static class WindowPlayCheck
         string withBoss = Loc.F("{0} — изучите «{1}»", Loc.T("Всех и босса"), NodeName(UpgradeType.AutoBoss));
         yield return Choose(Row(warrior), withBoss, false);
         Require(Choice(Row(warrior)) == Loc.T("Всех, кроме босса") && StoredGroup(warrior).Work == TribeWork.ExceptBoss, $"a grey work was chosen: {StoredGroup(warrior).Work}");
-        Master.ToggleMaximised();
+        Behavior.ToggleMaximised();
     }
 
     // BHV-2, BHV-9 with the automation learnt.
@@ -951,7 +1397,7 @@ public static class WindowPlayCheck
             yield return new WaitForSecondsRealtime(0.4f);
             string off = Loc.F("включите «{0}» в окне «Автоматизация»", Loc.T(AutomationWindow.NameOf(type)));
             Require(Hint(Row(role)) == off, $"{type} is off: {Hint(Row(role))}");
-            yield return CheckTabTexts(type + " is off");
+            yield return CheckGroupTexts(type + " is off");
             Automation.Set(type, true);
             yield return new WaitForSecondsRealtime(0.4f);
             Require(Hint(Row(role)) == null, $"{type} is on: {Hint(Row(role))}");
@@ -960,7 +1406,7 @@ public static class WindowPlayCheck
         Learn(UpgradeType.AutoBoss);
         yield return Choose(Row(CharacterRoleType.Warrior), Loc.T("Всех и босса"));
         Require(StoredGroup(CharacterRoleType.Warrior).Work == TribeWork.WithBoss, $"the boss was not chosen: {StoredGroup(CharacterRoleType.Warrior).Work}");
-        Master.ToggleMaximised();
+        Behavior.ToggleMaximised();
     }
 
     private static void Learn(UpgradeType type)
@@ -988,7 +1434,7 @@ public static class WindowPlayCheck
 
         // AUT-1, AUT-2: nothing before the node
         string rows = string.Join(", ", window.GetComponentsInChildren<Toggle>(true).Select(toggle => toggle.name));
-        Require(window.GetComponentsInChildren<Toggle>(true).Length == 3, $"BHV-13, the window has three rows: {rows}");
+        Require(window.GetComponentsInChildren<Toggle>(true).Length == 5 && Switch(UpgradeType.AutoRound), $"BHV-13, ACR-1: the window has five rows: {rows}");
         Require(!icon.activeSelf, "the icon of the automation is there before its node");
         s_desktop.Open(window);
         yield return new WaitForSecondsRealtime(0.4f);
@@ -1023,7 +1469,8 @@ public static class WindowPlayCheck
         foreach (UpgradeType type in Automation.Switches) Learn(type);
         yield return new WaitForSecondsRealtime(0.4f);
         foreach (UpgradeType type in Automation.Switches)
-            Require(Switch(type).interactable && Switch(type).isOn, $"{type} after the whole branch: {Switch(type).interactable}, {Switch(type).isOn}");
+            Require(Switch(type).interactable && Switch(type).isOn == (type != UpgradeType.AutoRound), $"{type} after the whole branch: {Switch(type).interactable}, {Switch(type).isOn}");
+        Require(!Saved(UpgradeType.AutoRound) && Status(UpgradeType.AutoRound).text == Loc.T("кон начинаете вы"), $"ACR-1: the rounds by themselves: {Status(UpgradeType.AutoRound).text}");
         int workers = Automation.UnitsOf(UpgradeType.AutoGather).Count();
         Require(workers > 0 && Status(UpgradeType.AutoGather).text == Loc.F("ждут: {0}", workers), $"{workers} waiting workers are told as: {Status(UpgradeType.AutoGather).text}");
         Automation.UnitsOf(UpgradeType.AutoGather).First().GetComponent<CharacterProvider>().TakeControl();
@@ -1044,25 +1491,15 @@ public static class WindowPlayCheck
         var problems = new List<string>();
         foreach (var language in new[] { Loc.Language.Russian, Loc.Language.English })
         {
-            GameSettings.Current.Language = language;
-            GameSettings.Save();
-            yield return new WaitForSecondsRealtime(0.4f);
+            yield return SetLanguage(language);
             view.enabled = false;
             foreach (UpgradeType type in Automation.Switches)
                 Status(type).text = string.Join(", ", Loc.F("разведывают: {0}", 12), Loc.F("возвращаются: {0}", 12), Loc.F("под управлением: {0}", 1), Loc.F("ждут: {0}", 12));
-            Render();
-            foreach (TMP_Text text in window.GetComponentsInChildren<TMP_Text>())
-            {
-                Vector2 size = text.rectTransform.rect.size, needs = text.GetPreferredValues(text.text, size.x, 0f);
-                bool wraps = text.overflowMode == TextOverflowModes.Ellipsis;
-                if ((!wraps && needs.x > size.x + 1f) || needs.y > size.y + 1f) problems.Add($"{language}: \"{text.text}\" needs {needs}, has {size}");
-            }
-            FindOutside(window, $"{language}, automation", problems);
+            FindMisfits(window, $"{language}, automation", problems);
             view.enabled = true;
         }
-        GameSettings.Current.Language = Loc.Language.Russian;
-        GameSettings.Save();
-        Require(problems.Count == 0, "texts of the automation do not fit:\n" + string.Join("\n", problems));
+        yield return SetLanguage(Loc.Language.Russian);
+        RequireFits(problems, "texts of the automation");
 
         yield return CheckIcons(); // with the new icon
     }

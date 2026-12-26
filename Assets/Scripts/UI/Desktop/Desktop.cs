@@ -23,7 +23,7 @@ public sealed class Desktop : MonoBehaviour
     // Without a choice of the player the desktop is drawn for this height and magnified by whole numbers, its pixels stay sharp.
     private const float DesignHeight = 540f;
     // The squad, the dungeon master and the round windows in square units, they cover the screen.
-    private const float MainWindowsArea = 238000f;
+    private const float MainWindowsArea = 258000f;
     // Every window can be made this small, so all of them fit a screen of this many units.
     private static readonly Vector2 SmallestScreen = new Vector2(480f, 330f);
 

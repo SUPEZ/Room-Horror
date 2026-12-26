@@ -811,7 +811,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u0422\u043E\u043B\u043F\u0430: +60 %"
+  m_text: '-'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
   m_sharedMaterial: {fileID: -3301460307652650979, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
@@ -2208,7 +2208,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u0414\u0432\u0430 \u0431\u043E\u0441\u0441\u0430: +100 %"
+  m_text: '-'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
   m_sharedMaterial: {fileID: -3301460307652650979, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
@@ -46935,7 +46935,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u0417\u043B\u043E\u0439 \u0431\u043E\u0441\u0441: +40 %"
+  m_text: '-'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
   m_sharedMaterial: {fileID: -3301460307652650979, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
@@ -63426,7 +63426,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u0421\u043D\u0430\u0447\u0430\u043B\u0430: \u0432\u043E\u0438\u043D\u044B"
+  m_text: '-'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}
   m_sharedMaterial: {fileID: -3301460307652650979, guid: 38c8cec7f88777449b6fb270118e77b8, type: 2}

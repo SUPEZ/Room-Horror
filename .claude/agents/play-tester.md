@@ -1,6 +1,6 @@
 ---
 name: play-tester
-description: Прогон проверок и осмотр игры в Room-Horror — RoundPlayCheck, SquadOrderPlayCheck, WindowPlayCheck, BehaviorPlayCheck, ProjectRulesCheck в копии проекта, воспроизведение бага, снимки с четырёх сторон, замеры. Ничего не чинит, только докладывает.
+description: Прогон проверок и осмотр игры в Room-Horror — RoundPlayCheck, SquadOrderPlayCheck, WindowPlayCheck, BehaviorPlayCheck, DungeonPlayCheck, EnemyPlayCheck, PlacesPlayCheck, AutoRoundsPlayCheck, ProjectRulesCheck в копии проекта, воспроизведение бага, снимки с четырёх сторон, замеры. Ничего не чинит, только докладывает.
 model: sonnet
 effort: medium
 disallowedTools: Agent, Edit, Write, NotebookEdit

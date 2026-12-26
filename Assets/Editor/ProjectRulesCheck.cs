@@ -16,6 +16,7 @@ public static class ProjectRulesCheck
     private const string NormalMap = "_NormalMap";
     private const string Table = "Assets/Scripts/Settings/Loc.English.cs";
     private const string DesktopPrefab = "Assets/Prefabs/UI/Desktop.prefab";
+    private const string SpriteSet = "Assets/ScriptableObjects/ResourceInitialSpriteSet.asset";
     private const string Sounds = "Assets/ScriptableObjects/Resources/SoundTable.asset";
 
     [MenuItem("Tools/Room Horror/Check Project Rules")]
@@ -26,6 +27,7 @@ public static class ProjectRulesCheck
         CheckTranslation(problems, warnings);
         CheckWindows(problems);
         CheckWorldSprites(problems, warnings);
+        CheckPixelDensity(problems);
         CheckClips(problems);
         CheckSpriteShader(problems);
         CheckGloss(problems);
@@ -331,10 +333,126 @@ public static class ProjectRulesCheck
             }
         }
 
-        const string setPath = "Assets/ScriptableObjects/ResourceInitialSpriteSet.asset";
-        var sets = AssetDatabase.LoadAssetAtPath<GameResources.ResourceInitialSpriteSet>(setPath);
+        var sets = AssetDatabase.LoadAssetAtPath<GameResources.ResourceInitialSpriteSet>(SpriteSet);
         foreach (Sprite sprite in sets.SpritesByType.Values.SelectMany(sprites => sprites).Where(sprite => sprite))
-            RequireNormalMap(sprite, setPath, problems);
+            RequireNormalMap(sprite, SpriteSet, problems);
+    }
+
+    // ===== Density of the drawing =====
+
+    private const float PixelsPerMetre = 32f;
+    private static readonly Dictionary<Sprite, int> s_blocks = new Dictionary<Sprite, int>();
+    private static readonly Dictionary<string, Texture2D> s_files = new Dictionary<string, Texture2D>();
+
+    /// <summary>docs-roomhorror/specs/art-and-light.md, ART-24: one drawn pixel of every picture of the world is 1/32 of a metre, of the boss twice that.</summary>
+    private static void CheckPixelDensity(List<string> problems)
+    {
+        s_blocks.Clear();
+        foreach ((string path, GameObject prefab) in WorldPrefabs())
+        {
+            float wanted = path.EndsWith("/HostileBoss.prefab") ? PixelsPerMetre / 2f : PixelsPerMetre;
+            foreach (SpriteRenderer part in prefab.GetComponentsInChildren<SpriteRenderer>(true))
+            {
+                if (part.shadowCastingMode == ShadowCastingMode.ShadowsOnly || part.name.Contains("Shadow")) continue;
+                RequireDensity(part, part.sprite, wanted, path, problems);
+            }
+
+            // Pictures that come to a renderer later: clips, stages of a resource, drawings of blueprints, cracks, machines.
+            foreach (Animator animator in prefab.GetComponentsInChildren<Animator>(true).Where(animator => animator.runtimeAnimatorController))
+                foreach (AnimationClip clip in animator.runtimeAnimatorController.animationClips.Distinct())
+                    foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                    {
+                        Transform target = animator.transform.Find(binding.path);
+                        if (!target || !target.TryGetComponent(out SpriteRenderer part)) continue;
+                        foreach (Sprite sprite in AnimationUtility.GetObjectReferenceCurve(clip, binding).Select(key => key.value).OfType<Sprite>())
+                            RequireDensity(part, sprite, wanted, $"{path}, clip {clip.name}", problems);
+                    }
+
+            foreach (MonoBehaviour script in prefab.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (script is GameResources.ResourceNode node)
+                {
+                    var sets = AssetDatabase.LoadAssetAtPath<GameResources.ResourceInitialSpriteSet>(SpriteSet);
+                    var data = new SerializedObject(node);
+                    if (sets.SpritesByType.TryGetValue(node.Type, out Sprite[] stages))
+                        foreach (Sprite sprite in stages)
+                            RequireDensity((SpriteRenderer)data.FindProperty("_spriteRenderer").objectReferenceValue, sprite, wanted, $"{path}, {SpriteSet}", problems);
+                }
+                else if (script is RoundFind || script is FragileWall)
+                {
+                    var data = new SerializedObject(script);
+                    var target = (SpriteRenderer)data.FindProperty(script is RoundFind ? "_picture" : "_cracks").objectReferenceValue;
+                    SerializedProperty pictures = data.FindProperty(script is RoundFind ? "_blueprints" : "_looks");
+                    for (int i = 0; target && i < pictures.arraySize; i++)
+                        RequireDensity(target, (Sprite)pictures.GetArrayElementAtIndex(i).objectReferenceValue, wanted, $"{path}, {pictures.propertyPath}", problems);
+                }
+                else if (script is DungeonMaster master)
+                {
+                    var building = (BaseBuilding)new SerializedObject(master).FindProperty("_machinePrefab").objectReferenceValue;
+                    for (int i = 0; i < master.Machines.Length; i++)
+                        if (i != (int)MachineType.ScholarTable) // tables are prefabs of their own
+                            RequireDensity(building.GetComponentInChildren<SpriteRenderer>(true), master.Machines[i].Sprite, wanted, $"{path}, machine {(MachineType)i}", problems);
+                }
+            }
+        }
+
+        foreach (Texture2D file in s_files.Values) UnityEngine.Object.DestroyImmediate(file);
+        s_files.Clear();
+    }
+
+    private static void RequireDensity(SpriteRenderer part, Sprite sprite, float wanted, string place, List<string> problems)
+    {
+        if (!part || !sprite) return;
+        string file = AssetDatabase.GetAssetPath(sprite);
+        if (file.StartsWith("Packages/")) return; // placeholders have their own warning
+        int block = BlockOf(sprite, file);
+        Vector3 scale = part.transform.lossyScale;
+        // The picture of the world is stretched upwards: what leans to the camera and is not made lower by the game is made lower in the prefab.
+        bool byHand = Mathf.Abs(Mathf.DeltaAngle(part.transform.eulerAngles.x, CameraManager.Pitch)) < 1f
+            && !part.GetComponentsInParent<RotateTowardsCamera>(true).Any(Squashes);
+        foreach (float axis in new[] { Mathf.Abs(scale.x), Mathf.Abs(scale.y) / (byHand ? CameraManager.Squash : 1f) })
+        {
+            float density = sprite.pixelsPerUnit / block / axis;
+            if (Mathf.Abs(density - wanted) < 0.05f) continue;
+            problems.Add($"{place}, {part.name}: sprite {sprite.name} has {density:0.##} drawn pixels in a metre instead of {wanted}, set the scale to {sprite.pixelsPerUnit / block / wanted:0.#####} (a drawn pixel is {block}x{block} of the file)");
+        }
+    }
+
+    /// <summary>The same question RotateTowardsCamera asks when it wakes: does it lean as much as the camera looks down?</summary>
+    private static bool Squashes(RotateTowardsCamera turn)
+    {
+        if (turn.LimitX) return false;
+        float offset = Mathf.DeltaAngle(turn.transform.eulerAngles.x, CameraManager.Pitch);
+        return !turn.ClampX || Mathf.Abs(Mathf.Clamp(offset, turn.MinAngleX, turn.MaxAngleX) - offset) < 1f;
+    }
+
+    /// <summary>The artist often saves every drawn pixel as a square. The biggest square the whole picture is made of, read from the file: the imported texture is not readable.</summary>
+    private static int BlockOf(Sprite sprite, string path)
+    {
+        if (s_blocks.TryGetValue(sprite, out int known)) return known;
+
+        if (!s_files.TryGetValue(path, out Texture2D file))
+        {
+            file = new Texture2D(2, 2);
+            // An .aseprite file cannot be decoded here, its importer keeps one drawn pixel as one.
+            if (!path.EndsWith(".png") || !file.LoadImage(File.ReadAllBytes(path))) file = null;
+            s_files.Add(path, file);
+        }
+
+        int block = 1;
+        if (file)
+        {
+            Color32[] pixels = file.GetPixels32();
+            Rect rect = sprite.rect;
+            int left = (int)rect.x, bottom = (int)rect.y, width = (int)rect.width, height = (int)rect.height;
+            bool Same(Color32 a, Color32 b) => a.a == b.a && (a.a == 0 || a.r == b.r && a.g == b.g && a.b == b.b);
+            bool MadeOf(int side) => Enumerable.Range(0, width * height).All(i =>
+                Same(pixels[(bottom + i / width) * file.width + left + i % width], pixels[(bottom + i / width / side * side) * file.width + left + i % width / side * side]));
+            for (block = 8; block > 1 && !MadeOf(block); block /= 2) { }
+        }
+
+        s_blocks.Add(sprite, block);
+        return block;
     }
 
     /// <summary>Clips that play in the world. A negative scale turns the light upside down, sprites are mirrored with flipX.</summary>

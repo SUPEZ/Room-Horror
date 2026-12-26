@@ -83,8 +83,8 @@ Shader "Room Horror/Fog of War"
                 float2 flat = (floor(ground.xz * _Grain) + 0.5) / _Grain;
                 float puffs = Noise(flat * 0.55 + drift * 0.35) * 0.6 + Noise(flat * 1.5 - drift * 0.8) * 0.4;
 
-                // 0.5 is the wall between an open and a covered cell. It stays visible, the cloud begins right behind it.
-                float cover = saturate((0.40 - open + (puffs - 0.5) * 0.30) / 0.26);
+                // 0.5 is the wall between an open and a covered cell. It stays visible: even the lightest puff begins right behind it.
+                float cover = saturate((0.35 - open + (puffs - 0.5) * 0.30) / 0.26);
                 cover = ceil(cover * 5) / 5;
                 clip(cover - 0.01);
 

@@ -14,9 +14,13 @@ Run commands from the project root.
 | Check Squad Orders in Play Mode | `SquadOrderPlayCheck.Run` | controls, units |
 | Check the Desktop Windows (Play Mode) | `WindowPlayCheck.Run` | windows, parameters, sizes |
 | Check Behaviour, Tables and Sound (Play Mode) | `BehaviorPlayCheck.Run` | behaviour groups, scholar tables, scholarship, healing, wounded fighters, sound |
+| Check Halls, Walls and Journal (Play Mode) | `DungeonPlayCheck.Run` | halls, wells, fragile walls, hidden rooms, the journal |
+| Check Enemies and Fights (Play Mode) | `EnemyPlayCheck.Run` | enemies, the boss, conditions of a round, fights |
+| Check Places and Souls (Play Mode) | `PlacesPlayCheck.Run` | the camp, caches, altars, shops, tape, upgrades for souls |
+| Check Rounds in a Row (Play Mode) | `AutoRoundsPlayCheck.Run` | automation, rounds without the player |
 | Check Project Rules | `ProjectRulesCheck.Run` | new sprites, clips, sounds, texts, world prefabs, windows, materials of the dungeon, the sprite shader, the upgrade tree, the sound table |
 
-The four Play Mode checks use their own save slots and leave the player's alone. `ProjectRulesCheck` only reads assets.
+The eight Play Mode checks use their own save slots and leave the player's alone. `ProjectRulesCheck` only reads assets.
 
 ## Running Unity
 
@@ -40,7 +44,6 @@ bash Tools/Agents/project-copy.sh drop
 
 - World changes (sprites, light, fog, walls): pictures from all four sides (`CameraManager.TurnView`, keys Q/E) at several zooms. A script in the copy can render `CameraManager.mainCamera` into a `RenderTexture`.
 - Windows: 1280×720 and 1920×1080, both languages, interface size 10 and 80 %.
-- The mechanics of 2026-12-26: souls, kinds of enemies, conditions, places in dead ends, the camp, neighbours of machines, rounds without the player; halls, wells, fragile walls, tape, the journal, fights as a state, strolls, orders by a right click without a selection, lines of the dungeon master. All four Play Mode checks still expect the game before them, so they cannot pass; their specs say what to bring up to date first.
 
 ## Evidence
 

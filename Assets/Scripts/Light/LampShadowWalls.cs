@@ -24,7 +24,9 @@ public static class LampShadowWalls
         if (layout != null)
         {
             cells.UnionWith(layout.Corridor);
-            foreach (RoundLayout.Room room in layout.Rooms) cells.UnionWith(room.AllCells);
+            // The shadow of a wall between two rooms begins closer than that of an outer one: it would tell where a hidden room is.
+            foreach (RoundLayout.Room room in layout.Rooms)
+                if (room.Kind != RoundLayout.RoomKind.Hidden || layout.AreLinked(room.Door, room.Door + room.Outward)) cells.UnionWith(room.AllCells);
         }
 
         // Every border once: a cell looks up and to the right, and to the other two sides only when nobody lives there.

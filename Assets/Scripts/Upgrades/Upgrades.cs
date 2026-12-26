@@ -110,11 +110,10 @@ public sealed class Upgrades : MonoBehaviour
         float away = (float)SaveSlot.Current.ClosedFor.TotalSeconds;
         if (away < ShortestAbsence) return;
 
-        int places = ScholarTables.Current.Standing.Sum(table => ScholarTables.Current.IsBig(table) ? 4 : 1);
         int workers = CharacterTaskManager.Instance.GetCharactersByRole(CharacterRoleType.Scientist)
             .Count(unit => TribeBehavior.GroupOf(unit).Work == TribeWork.AtTable);
         int before = SaveSlot.Current.Scholarship;
-        Study(Mathf.Min(places, workers) * Mathf.Min(away, LongestAbsence) * AbsentPace / _secondsAtTable, isSilent: true); // a slot opens with one sound
+        Study(Mathf.Min(ScholarTables.Current.Places, workers) * Mathf.Min(away, LongestAbsence) * AbsentPace / _secondsAtTable, isSilent: true); // a slot opens with one sound
 
         int gained = SaveSlot.Current.Scholarship - before;
         if (gained > 0) CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(Loc.F("Пока игра была закрыта, учёные набрали учёности: {0}", gained), 8f);

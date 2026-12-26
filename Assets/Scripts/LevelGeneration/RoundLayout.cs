@@ -20,7 +20,9 @@ public enum RoundPerks
     /// <summary>A camp near the middle of a long round.</summary>
     Camp = 256,
     /// <summary>Halls with columns, pits and hidden rooms. Every new round has them, a round of an older slot has none.</summary>
-    Buildings = 512
+    Buildings = 512,
+    /// <summary>Quiet halls count only ambushes that exist. Every new round has it, a round started before it keeps its plan.</summary>
+    RealAmbushes = 1024
 }
 
 /// <summary>
@@ -247,9 +249,13 @@ public sealed class RoundLayout
             else TryAddDeadEnd(random, 2, int.MaxValue);
         }
 
-        // A quiet corridor keeps every second ambush.
-        for (int i = random.Next(24, 30), number = 0; i < Path.Count - 8; i += random.Next(16, 26), number++)
-            if ((!Has(RoundPerks.QuietHalls) || number % 2 == 1) && !IsAtHangar(i)) Ambushes.Add(Path[i]);
+        // A quiet corridor keeps every second ambush. Without RealAmbushes the places taken by hangars count too: started rounds of the slots must stay as they were.
+        for (int i = random.Next(24, 30), number = 0; i < Path.Count - 8; i += random.Next(16, 26))
+        {
+            bool isAtHangar = IsAtHangar(i);
+            if (isAtHangar && Has(RoundPerks.RealAmbushes)) continue;
+            if ((number++ % 2 == 1 || !Has(RoundPerks.QuietHalls)) && !isAtHangar) Ambushes.Add(Path[i]);
+        }
 
         // The last ones: the rest of the plan is the same as without them.
         if (Has(RoundPerks.ExtraStorage) && !TryAddBranch(random, RoomKind.Storage, ResourceType.None, SafeDepth, int.MaxValue)) return false;

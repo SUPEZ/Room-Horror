@@ -235,7 +235,7 @@ namespace GameModes
                 if (hit.collider.GetComponentInParent<FragileWall>()) Tell(Loc.T("Хрупкая стена: её сломает воин или броневой, щёлкните правой"), 5f);
 
                 var enemy = hit.collider.GetComponentInParent<EnemyKind>();
-                if (enemy != null) Tell(Loc.F("{0}: {1}", Loc.T(enemy.Title), Loc.T(enemy.Habit)), 5f);
+                if (enemy != null && IsSeen(enemy)) Tell(Loc.F("{0}: {1}", Loc.T(enemy.Title), Loc.T(enemy.Habit)), 5f);
             }
             else
             {
@@ -315,6 +315,9 @@ namespace GameModes
         private static bool IsAdditiveSelection() =>
             Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
 
+        // One that has walked back into the fog is not: the click must not tell about it.
+        private static bool IsSeen(Component enemy) => FogOfWar.Current.IsOpen(enemy.transform.position);
+
         private bool OpenMenuAtPointer()
         {
             if (!CameraManager.Instance.PointerRaycast(out RaycastHit hit)) return false;
@@ -327,8 +330,7 @@ namespace GameModes
             if (isUnit) UnitMenuRequested?.Invoke(provider.GetComponent<CharacterRoleProfile>());
 
             var enemy = hit.collider.GetComponentInParent<EnemyKind>();
-            // One that has walked back into the fog is not seen.
-            bool isEnemy = enemy != null && _selectedUnits.Count == 0 && FogOfWar.Current.IsOpen(enemy.transform.position);
+            bool isEnemy = enemy != null && _selectedUnits.Count == 0 && IsSeen(enemy);
             if (isEnemy) EnemyMenuRequested?.Invoke(enemy.GetComponent<Health>());
             return building != null || isUnit || isEnemy;
         }
@@ -448,7 +450,8 @@ namespace GameModes
             if (health && health.gameObject.layer == SquadOrderRunner.HostileLayer)
             {
                 Debug.Log($"[SquadOrder] Classified as attack command for '{health.name}'.", health);
-                Dispatch(hit.point, null, health);
+                if (IsSeen(health)) Dispatch(hit.point, null, health);
+                else OrderMoveTo(health.transform.position); // the player sees only dark floor there
             }
             else if (resource)
             {
