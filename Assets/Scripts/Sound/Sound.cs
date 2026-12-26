@@ -27,11 +27,22 @@ public sealed class Sound : MonoBehaviour
 
     private static Sound Current => _current ? _current : _current = new GameObject("Sound").AddComponent<Sound>();
 
+    /// <summary>Every event, also one that the table or the interval keeps silent.</summary>
+    public static event System.Action<SoundId> Played;
+
     /// <summary>An event of the whole game or of the desktop, without a direction.</summary>
-    public static void Play(SoundId id) => Current.Begin(id, null);
+    public static void Play(SoundId id)
+    {
+        Played?.Invoke(id);
+        Current.Begin(id, null);
+    }
 
     /// <summary>An event in the level: the farther from the place the camera looks at, the quieter.</summary>
-    public static void Play(SoundId id, Vector3 place) => Current.Begin(id, place);
+    public static void Play(SoundId id, Vector3 place)
+    {
+        Played?.Invoke(id);
+        Current.Begin(id, place);
+    }
 
     /// <summary>The loop behind everything, null for silence. One flows into another.</summary>
     public static void Background(SoundId? id) => Current.Change(id);

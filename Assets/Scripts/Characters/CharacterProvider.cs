@@ -73,6 +73,9 @@ public class CharacterProvider : MonoBehaviour
         {
             GetComponent<SquadOrderRunner>()?.CancelOrder();
             GetComponent<CharacterGatherer>()?.CancelCurrentTask();
+            // In a fight the weapon holds the unit until its next blow, the player must not wait for that.
+            var movement = _character.FindAbility<CharacterMovement>();
+            if (movement) movement.MovementForbidden = false;
             _character.CharacterType = Character.CharacterTypes.Player;
             _character.SetPlayerID(PlayerID);
             _character.SetInputManager();

@@ -38,6 +38,7 @@ public class FogOfWar : MonoBehaviour
     private byte[] _pixels;
     private bool _changing;
     private Bounds _openBounds;
+    private Vector3 _zero; // the planner works the place of a cell out anew every time, the journal asks for thousands of them
 
     /// <summary>The fog of the scene, null while there is none.</summary>
     public static FogOfWar Current { get; private set; }
@@ -46,7 +47,7 @@ public class FogOfWar : MonoBehaviour
     /// <summary>Cells without fog, the base too.</summary>
     public IEnumerable<Vector2Int> Seen => _open;
 
-    /// <summary>How far a role sees, in cells. The condition without lamps takes one of them, see Update.</summary>
+    /// <summary>How far a role sees, in cells.</summary>
     public static int SightOf(CharacterRoleType role) => role == CharacterRoleType.Scout ? 5 + Mathf.RoundToInt(Upgrades.Of(UpgradeType.ScoutSight)) : 3;
 
     private void Awake()
@@ -93,6 +94,7 @@ public class FogOfWar : MonoBehaviour
         _lookedFrom.Clear();
         _goals.Clear();
 
+        _zero = _generator.CellToWorld(Vector2Int.zero);
         RectInt cells = _generator.BaseCells;
         if (layout != null)
         {
@@ -134,10 +136,9 @@ public class FogOfWar : MonoBehaviour
     {
         if (_layout != null)
         {
-            int lost = RoundManager.Has(RoundConditions.Dark) ? 1 : 0;
             foreach (CharacterRoleProfile unit in CharacterTaskManager.Instance.RegisteredCharacters)
             {
-                (Vector2Int cell, int sight) view = (CellOf(unit.transform.position), Mathf.Max(1, SightOf(unit.Role) - lost));
+                (Vector2Int cell, int sight) view = (CellOf(unit.transform.position), SightOf(unit.Role));
                 if (_lookedFrom.TryGetValue(unit, out (Vector2Int cell, int sight) last) && last == view) continue;
                 _lookedFrom[unit] = view;
                 Look(view.cell, view.sight);
@@ -146,6 +147,9 @@ public class FogOfWar : MonoBehaviour
 
         if (_changing) Fade();
     }
+
+    /// <summary>A wall is gone: everyone looks around once more from where it stands.</summary>
+    public void LookAgain() => _lookedFrom.Clear();
 
     /// <summary>Opens everything one can walk to in so many steps.</summary>
     public void Look(Vector2Int from, int distance)
@@ -195,7 +199,7 @@ public class FogOfWar : MonoBehaviour
 
     public Vector2Int CellOf(Vector3 position)
     {
-        Vector3 offset = (position - _generator.CellToWorld(Vector2Int.zero)) / CellSize;
+        Vector3 offset = (position - _zero) / CellSize;
         return new Vector2Int(Mathf.RoundToInt(offset.x), Mathf.RoundToInt(offset.z));
     }
 
@@ -206,14 +210,12 @@ public class FogOfWar : MonoBehaviour
     /// <summary>Places in front of the walls of the open part of a round, as near as one can come. The base has none.</summary>
     public IEnumerable<Vector3> OpenWalls()
     {
-        // Asked once: the planner works them out anew every time, for a thousand walls of a long round that was a visible jerk.
         RectInt baseCells = _generator.BaseCells;
-        Vector3 zero = _generator.CellToWorld(Vector2Int.zero);
         foreach (Vector2Int cell in _open)
         {
-            if (baseCells.Contains(cell)) continue;
+            if (baseCells.Contains(cell) || _layout.Pits.Contains(cell)) continue;
             foreach (Vector2Int step in RoundLayout.Directions)
-                if (!_layout.AreLinked(cell, cell + step)) yield return zero + new Vector3(cell.x * CellSize + step.x * ToWall, 0f, cell.y * CellSize + step.y * ToWall);
+                if (!_layout.AreLinked(cell, cell + step)) yield return _zero + new Vector3(cell.x * CellSize + step.x * ToWall, 0f, cell.y * CellSize + step.y * ToWall);
         }
     }
 

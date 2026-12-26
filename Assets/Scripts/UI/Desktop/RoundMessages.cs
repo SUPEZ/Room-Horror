@@ -68,7 +68,7 @@ public sealed class RoundMessages : MonoBehaviour
             {
                 RoundFind.Kind.Blueprint => Loc.F("Найден чертёж: {0}", Loc.T(DungeonMaster.Current.Machines[(int)find.Machine].Title)),
                 RoundFind.Kind.Captive => Loc.F("Пленник спасён: {0}", Loc.T(CharacterSpawner.Instance.GetRole(find.Role).Title).ToLower()),
-                _ => Loc.T("Карта: туман рассеялся")
+                _ => Loc.T("Моток скотча: спасёт одного от смерти")
             });
             return;
         }
@@ -78,8 +78,8 @@ public sealed class RoundMessages : MonoBehaviour
             case RoundFind.Kind.Blueprint:
                 ReportBlueprint(find.Machine);
                 break;
-            case RoundFind.Kind.Map:
-                _messages.Show(new MessageBox.Message { Title = Loc.T("Карта подземелья"), Text = Loc.T("Вы нашли карту. Туман вокруг неё рассеялся.") });
+            case RoundFind.Kind.Tape:
+                _messages.Show(new MessageBox.Message { Title = Loc.T("Моток скотча"), Text = Loc.T("Вы нашли моток скотча. До конца кона он сам спасёт одного соплеменника от смертельного удара.") });
                 break;
             case RoundFind.Kind.Captive:
                 CharacterSpawner.RoleSpawnDefinition role = CharacterSpawner.Instance.GetRole(find.Role);

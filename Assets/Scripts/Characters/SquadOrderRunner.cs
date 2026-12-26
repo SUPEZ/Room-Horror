@@ -4,6 +4,7 @@ using MoreMountains.Tools;
 using MoreMountains.TopDownEngine;
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.Events;
 
 /// <summary>
 /// Carries out the orders of one unit. Tribesmen get orders from the player, hostile crates have none:
@@ -33,6 +34,16 @@ public class SquadOrderRunner : MonoBehaviour
     // A medic heals within 5 m. Two borders: with one it would walk to and fro behind a patient who moves.
     private const float BesideRadius = 3f;
     private const float FollowRadius = 4f;
+    private const float BrawlGap = 0.3f; // between the bodies of two who fight, 1.1 m between their middles
+    private const float BrawlSpeed = 2.5f;
+    private const float BesideInBrawl = 0.9f;
+    private const float PersonalSpace = 1.1f; // a sprite is 1.2 m wide with its outline
+    private const float SideShare = 0.5f; // of the speed, less than what leads to the goal: a crowd cannot turn anybody back
+    private const float BrakeShare = 0.4f;
+    private const float StrollRadius = 4f;
+    private const float StrollPace = 0.4f;
+    private const float StrollSpeed = 2.5f; // with all upgrades a unit would run around the base
+    private const float FromWalls = 1.5f; // of the base: the doors are in them
     private const float WoundedShare = 1f / 3f; // at 150 cells a warrior without upgrades survives two more blows, it needs about that long to break away
 
     public enum Order
@@ -43,7 +54,9 @@ public class SquadOrderRunner : MonoBehaviour
         /// <summary>A scientist looks at the walls of the dungeon.</summary>
         Inspect,
         /// <summary>A medic stays beside a wounded tribesman until it is whole.</summary>
-        Heal
+        Heal,
+        /// <summary>A fighter breaks a fragile wall.</summary>
+        Break
     }
 
     [SerializeField, Min(1), Tooltip("Damage of one hit, tribesmen get it from their role")] private float _damage = 5f;
@@ -52,6 +65,9 @@ public class SquadOrderRunner : MonoBehaviour
     [SerializeField, Min(0.1f), Tooltip("How many times more often it hits than its weapon does")] private float _pace = 1f;
 
     private static readonly Collider[] Seen = new Collider[32];
+    /// <summary>Everybody awake, of both sides.</summary>
+    private static readonly List<SquadOrderRunner> Everyone = new List<SquadOrderRunner>();
+    private static readonly System.Random Chance = new System.Random(); // UnityEngine.Random belongs to the plan of a round
 
     private Character _character;
     private CharacterController _body;
@@ -75,6 +91,8 @@ public class SquadOrderRunner : MonoBehaviour
     private bool _unloading;
     private bool _exploring;  // an exploring unit goes on after a fight
     private bool _prospecting; // a worker looks for the next resource when the last one is empty
+    private FragileWall _wall; // a fighter goes on breaking it after a fight
+    private Vector3 _wallPlace; // its own one in front of the wall
     private Vector3 _destination;
     private float _nextThink;
     private float _nextLook;
@@ -82,6 +100,17 @@ public class SquadOrderRunner : MonoBehaviour
     private float _progressTime;
     private float _nextRepath;
     private NavMeshPath _probe;
+    private TopDownController _controller;
+    private Vector3 _place; // in this frame, for the others, the layer too
+    private int _layer;
+    private Vector3 _heading; // where it walks, zero when it stands
+    private Health _opponent;
+    private float _brawlEnd;
+    private bool _strolls;
+    private float _nextStroll;
+    private int _strollChanges;
+    private Vector3 _turn;
+    private float _turnEnd;
 
     /// <summary>What the unit is doing now.</summary>
     public Order Current { get; private set; }
@@ -91,6 +120,9 @@ public class SquadOrderRunner : MonoBehaviour
 
     /// <summary>Whom it hits: its target, or the one beside it when it cannot get to the target. An ambush can close the corridor, the unit would only stand there and be beaten.</summary>
     public Health Victim => !IsInReach(_enemy) && IsInReach(_blocker) ? _blocker : _enemy;
+
+    /// <summary>What a worker gathers, null when it does something else.</summary>
+    public ResourceNode Node => Current == Order.Gather ? _node : null;
 
     /// <summary>The table a scientist works at or walks to, null when it does something else.</summary>
     public BaseBuilding Table { get; private set; }
@@ -149,6 +181,7 @@ public class SquadOrderRunner : MonoBehaviour
     private void Awake()
     {
         _probe = new NavMeshPath();
+        _controller = GetComponent<TopDownController>();
         _character = GetComponent<Character>();
         _body = GetComponent<CharacterController>();
         _profile = GetComponent<CharacterRoleProfile>();
@@ -159,7 +192,13 @@ public class SquadOrderRunner : MonoBehaviour
         if (_path) _path.DistanceToWaypointThreshold = WaypointRadius;
     }
 
-    private void Start() => _post = transform.position;
+    private void OnEnable() => Everyone.Add(this);
+
+    private void Start()
+    {
+        _post = transform.position;
+        _nextStroll = Time.time + Between(0f, 5f); // the loaded tribe does not set off all at once
+    }
 
     // ===== Orders =====
 
@@ -176,6 +215,28 @@ public class SquadOrderRunner : MonoBehaviour
         float way = 0f;
         for (int i = 1; i < corners.Length; i++) way += Vector3.Distance(corners[i - 1], corners[i]);
         return way;
+    }
+
+    /// <summary>A fighter breaks a wall a scientist has found. It fights whom it sees on the way and comes back.</summary>
+    public bool TryBreak(FragileWall wall)
+    {
+        if (!Available) return Reject("Break", "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (!_profile || !TribeBehavior.IsFighter(_profile.Role)) return Reject("Break", "only fighters break walls");
+        if (!_weapon || !_weapon.CurrentWeapon) return Reject("Break", "CharacterHandleWeapon or its current weapon is missing");
+        if (!wall || wall.IsBroken) return Reject("Break", "the wall is missing or broken");
+        Vector3 place = default;
+        // Three side by side, the others behind them: in one point they would look like one.
+        for (int i = 0; i < 6; i++)
+        {
+            Vector3 spot = wall.transform.position + (wall.transform.right * ((i + 1) % 3 - 1) - wall.transform.forward * (i / 3)) * BesideInBrawl;
+            if (!Reachable(spot, out place, out string reason)) return Reject("Break", reason);
+            if (!Everyone.Exists(other => other != this && other._wall == wall && (other._wallPlace - place).sqrMagnitude < 0.25f)) break;
+        }
+        Begin(Order.Break);
+        _wall = wall;
+        _wallPlace = place;
+        WalkTo(place);
+        return true;
     }
 
     private static bool IsWatched(Vector3[] corners, List<Health> watchers, float sight)
@@ -247,7 +308,7 @@ public class SquadOrderRunner : MonoBehaviour
         return nearest ? TryAttack(nearest) : Reject("Attack", "no enemy is visible");
     }
 
-    /// <summary>Walks to the nearest blueprint, map or captive it can see.</summary>
+    /// <summary>Walks to the nearest blueprint, tape or captive it can see.</summary>
     public bool TryGoToFind()
     {
         RoundFind nearest = null;
@@ -374,10 +435,12 @@ public class SquadOrderRunner : MonoBehaviour
 
     public void CancelOrder()
     {
+        EndStroll(); // it has no order for that
         if (Current == Order.None) return;
         Release();
         if (_brain) _brain.BrainActive = _restoreBrain;
         _node = null;
+        _wall = null;
         _exploring = _prospecting = false;
         if (!_onItsOwn) _post = transform.position;
         _onItsOwn = false;
@@ -396,6 +459,7 @@ public class SquadOrderRunner : MonoBehaviour
         }
         IsAutomatic = false;
         _node = null;
+        _wall = null;
         _exploring = false;
     }
 
@@ -412,6 +476,7 @@ public class SquadOrderRunner : MonoBehaviour
         if (!onItsOwn) // a new order replaces everything
         {
             _exploring = _prospecting = IsAutomatic = false;
+            _wall = null;
             _leftPost = null;
         }
         _nextThink = 0f;
@@ -420,12 +485,16 @@ public class SquadOrderRunner : MonoBehaviour
             if (Current == Order.None) _restoreBrain = _brain.BrainActive;
             _brain.BrainActive = false;
         }
+        // Whoever is called away from a fight goes at once, the weapon would hold it until its next blow.
+        if (!onItsOwn) _movement.MovementForbidden = false;
         Current = next;
     }
 
     /// <summary>Stops everything the current order was doing.</summary>
     private void Release()
     {
+        EndStroll();
+        _opponent = null;
         if (_profile && _profile.Gatherer) _profile.Gatherer.CancelCurrentTask();
         if (_weapon && _weapon.CurrentWeapon) _weapon.ShootStop();
         StopPath();
@@ -438,7 +507,12 @@ public class SquadOrderRunner : MonoBehaviour
         Find = null;
     }
 
-    private void OnDisable() => CancelOrder();
+    private void OnDisable()
+    {
+        CancelOrder();
+        _opponent = null;
+        Everyone.Remove(this);
+    }
 
     // ===== Every frame =====
 
@@ -449,6 +523,7 @@ public class SquadOrderRunner : MonoBehaviour
         SkipPassedWaypoint();
         // The enemies of an ambush stand shoulder to shoulder and close the corridor, those who beat a fighter close a ring: a hidden scout and a wounded one the automation leads home go through them.
         _body.excludeLayers = IsHidden || MustHeal && IsAutomatic && Current == Order.Return ? 1 << HostileLayer : 0;
+        KeepDistance();
 
         if (!Available)
         {
@@ -463,7 +538,7 @@ public class SquadOrderRunner : MonoBehaviour
         switch (Current)
         {
             case Order.None:
-                LookForEnemy();
+                if (!LookForEnemy()) Stroll();
                 break;
             case Order.Move:
             case Order.Return:
@@ -487,6 +562,9 @@ public class SquadOrderRunner : MonoBehaviour
                 break;
             case Order.Heal:
                 UpdateHealing();
+                break;
+            case Order.Break:
+                if (!LookForEnemy()) UpdateBreaking();
                 break;
             case Order.Attack:
                 UpdateAttack();
@@ -547,6 +625,7 @@ public class SquadOrderRunner : MonoBehaviour
             {
                 HasLooked = true;
                 Upgrades.Current.Search(transform.position);
+                FragileWall.Search(transform.position);
             }
             return;
         }
@@ -620,6 +699,110 @@ public class SquadOrderRunner : MonoBehaviour
     {
         CancelOrder();
         Automation.SendHome(this);
+    }
+
+    // ===== Waiting at the base: a walk around the place it was left at. It is no order: for everybody else the unit waits =====
+
+    private void Stroll()
+    {
+        if (!_profile || _profile.HasActiveTask || !RoundManager.HasInstance || !RoundManager.Instance.IsAtBase(_profile))
+        {
+            EndStroll();
+            return;
+        }
+
+        if (_strolls)
+        {
+            // Something new at the base may stand on its way.
+            if (_strollChanges != BaseBuilding.Changes || !KeepWalking()) EndStroll();
+            return;
+        }
+        if (Time.time < _nextStroll) return;
+
+        _nextStroll = Time.time + Between(1f, 5f);
+        if (Chance.Next(3) == 0)
+        {
+            _turn = Quaternion.Euler(0f, Between(0f, 360f), 0f) * Vector3.forward;
+            _turnEnd = Time.time + 0.6f;
+        }
+        else if (FindStrollPlace(out Vector3 place))
+        {
+            _strolls = true;
+            _strollChanges = BaseBuilding.Changes;
+            _movement.SetContextSpeedMultiplier(Mathf.Min(StrollPace, StrollSpeed / _movement.MovementSpeed));
+            WalkTo(place);
+        }
+    }
+
+    /// <summary>Everything that takes the unit away from its stroll comes here, the usual speed must come back.</summary>
+    private void EndStroll()
+    {
+        _nextStroll = Time.time + Between(1f, 5f);
+        _turnEnd = 0f;
+        if (!_strolls) return;
+        _strolls = false;
+        _movement.ResetContextSpeedMultiplier();
+        StopPath();
+    }
+
+    private bool FindStrollPlace(out Vector3 place)
+    {
+        Bounds floor = RoundManager.Instance.Base;
+        for (int i = 0; i < 4; i++)
+        {
+            place = _post + Quaternion.Euler(0f, Between(0f, 360f), 0f) * Vector3.forward * Between(1f, StrollRadius);
+            // The things at the base are cut out of the NavMesh.
+            if (!NavMesh.SamplePosition(place, out NavMeshHit free, 0.5f, _path.AreaMask)) continue;
+            place = free.position;
+            bool isInside = Mathf.Abs(place.x - floor.center.x) < floor.extents.x - FromWalls && Mathf.Abs(place.z - floor.center.z) < floor.extents.z - FromWalls;
+            if (isInside && !IsTaken(place) && WayTo(place) < StrollRadius * 2f) return true;
+        }
+        place = default;
+        return false;
+    }
+
+    private bool IsTaken(Vector3 place)
+    {
+        foreach (SquadOrderRunner other in Everyone)
+            if (other != this && Vector3.ProjectOnPlane((other._strolls ? other._destination : other._place) - place, Vector3.up).sqrMagnitude < PersonalSpace * PersonalSpace) return true;
+        return false;
+    }
+
+    private static float Between(float from, float to) => Mathf.Lerp(from, to, (float)Chance.NextDouble());
+
+    // ===== Distance in a crowd =====
+
+    /// <summary>
+    /// Those who walk together spread out and stretch into a line, those who meet pass on the right. It is only added to their own walk
+    /// and is weaker, so nobody gets stuck. Those who stand are not moved, two sides cannot walk through each other anyway.
+    /// </summary>
+    private void KeepDistance()
+    {
+        _place = transform.position;
+        _layer = gameObject.layer;
+        _heading = Vector3.ProjectOnPlane(_controller.CurrentMovement, Vector3.up);
+        float speed = _heading.magnitude;
+        _heading = speed > 0.5f ? _heading / speed : Vector3.zero;
+        if (_heading == Vector3.zero || _movement.MovementForbidden || !Available) return; // nobody but the player moves the unit of the player
+
+        Vector3 right = Vector3.Cross(Vector3.up, _heading);
+        float side = 0f, brake = 0f;
+        // shortcut: everybody against everybody, 10 000 cheap steps for a hundred walkers, a grid when there are several hundred.
+        foreach (SquadOrderRunner other in Everyone)
+        {
+            if (other == this || other._layer != _layer) continue;
+            Vector3 way = other._place - _place;
+            float ahead = Vector3.Dot(way, _heading), aside = Vector3.Dot(way, right);
+            float distance = Mathf.Sqrt(ahead * ahead + aside * aside);
+            if (distance >= PersonalSpace) continue;
+
+            float closeness = Mathf.Clamp01((PersonalSpace - distance) / (PersonalSpace * 0.5f));
+            bool isTogether = Vector3.Dot(other._heading, _heading) > 0.5f, isFirst = GetInstanceID() < other.GetInstanceID();
+            side += closeness * (Mathf.Abs(aside) > 0.1f ? -Mathf.Sign(aside) : isTogether && isFirst ? -1f : 1f);
+            if (isTogether && (ahead > 0.1f || ahead > -0.1f && isFirst)) brake = Mathf.Max(brake, closeness);
+        }
+        if (side != 0f || brake != 0f)
+            _body.Move((right * (Mathf.Clamp(side, -1f, 1f) * SideShare) - _heading * (brake * BrakeShare)) * (speed * Time.deltaTime));
     }
 
     // ===== Walking =====
@@ -852,6 +1035,74 @@ public class SquadOrderRunner : MonoBehaviour
         return best;
     }
 
+    // ===== Brawl: the state of two who reach each other. The picture of it is in CombatFeedback and FightCloud =====
+
+    /// <summary>With whom it exchanges blows now, null when it does not. A shot and a blast are no brawl.</summary>
+    public Health Opponent => _opponent && Time.time < _brawlEnd && (Current == Order.Attack || _heading == Vector3.zero)
+        && _character.CharacterHealth.CurrentHealth > 0 && IsInReach(_opponent) ? _opponent : null;
+
+    /// <summary>The opponent when it can fight itself, a training dummy cannot.</summary>
+    public SquadOrderRunner Rival { get; private set; }
+
+    /// <summary>From -1 to 1, who of the two holds out longer in this brawl: this one above zero, the rival below.</summary>
+    public float Edge
+    {
+        get
+        {
+            if (!Rival) return 0f;
+            float mine = TimeAgainst(Rival), its = Rival.TimeAgainst(this);
+            return (mine - its) / Mathf.Max(mine + its, 0.01f);
+        }
+    }
+
+    /// <summary>Where it looks while it stands, zero when it does not matter.</summary>
+    public Vector3 Facing => Opponent ? Vector3.ProjectOnPlane(_opponent.transform.position - transform.position, Vector3.up) : Time.time < _turnEnd ? _turn : Vector3.zero;
+
+    private float Girth => _body.radius * transform.localScale.x;
+
+    /// <summary>How many blows of the other it survives, divided by how often they come.</summary>
+    private float TimeAgainst(SquadOrderRunner other)
+    {
+        Health health = _character.CharacterHealth;
+        float shield = health.TargetDamageResistanceProcessor is EnemyShield held ? held.Strength : 0f;
+        return (shield + Mathf.Ceil(health.CurrentHealth / Mathf.Max(other._damage, 0.1f))) / other._pace;
+    }
+
+    /// <summary>Nobody chooses the opponent of a unit under direct control: it is the one who has got its blow or has hit it.</summary>
+    private void OnBlow(Health victim)
+    {
+        float until = Time.time + _weaponPeriod / _pace + 0.5f; // the next blow with a margin
+        if (!Available) Engage(victim, until);
+        if (victim.TryGetComponent(out SquadOrderRunner other) && !other.Available) other.Engage(_character.CharacterHealth, until);
+    }
+
+    private void Engage(Health opponent, float until)
+    {
+        // A blow hits everybody near, that does not turn the unit from one to another.
+        if (_shoots || opponent != _opponent && Opponent) return;
+        if (opponent != _opponent) Rival = opponent.GetComponent<SquadOrderRunner>();
+        _opponent = opponent;
+        _brawlEnd = until;
+    }
+
+    /// <summary>Steps up to its opponent, and aside from those who fight beside it: tribesmen do not touch each other and would stand in one point.</summary>
+    private void StepUp(Health opponent)
+    {
+        Vector3 way = Vector3.ProjectOnPlane(opponent.transform.position - transform.position, Vector3.up);
+        float distance = way.magnitude, step = BrawlSpeed * Time.deltaTime;
+        way /= Mathf.Max(distance, 0.01f);
+        Vector3 across = Vector3.Cross(Vector3.up, way);
+        Vector3 move = way * Mathf.Clamp(distance - BrawlGap - Girth - (Rival ? Rival.Girth : Girth), 0f, step);
+        foreach (SquadOrderRunner other in Everyone)
+        {
+            if (other._brawlEnd < Time.time || other._layer != _layer || other.GetInstanceID() >= GetInstanceID()) continue; // the one who gives way is always the same
+            Vector3 beside = Vector3.ProjectOnPlane(other._place - _place, Vector3.up);
+            if (beside.sqrMagnitude < BesideInBrawl * BesideInBrawl)
+                move -= across * (Mathf.Sign(Vector3.Dot(beside, across)) * Mathf.Min(BesideInBrawl - beside.magnitude, step * 0.5f));
+        }
+        if (move.sqrMagnitude > 0.000001f) _body.Move(move);
+    }
+
     // ===== Fighting =====
 
     /// <summary>Metres to the enemy it can hit.</summary>
@@ -872,7 +1123,8 @@ public class SquadOrderRunner : MonoBehaviour
     private void TuneWeapon()
     {
         Weapon weapon = _weapon ? _weapon.CurrentWeapon : null;
-        if (weapon && weapon != _tunedWeapon) _weaponPeriod = weapon.TimeBetweenUses;
+        bool isNew = weapon != _tunedWeapon;
+        if (weapon && isNew) _weaponPeriod = weapon.TimeBetweenUses;
         _tunedWeapon = weapon;
         if (!weapon) return;
         weapon.TimeBetweenUses = _weaponPeriod / _pace;
@@ -881,6 +1133,12 @@ public class SquadOrderRunner : MonoBehaviour
         if (_shoots) return; // it asks for the damage itself
         hit.MinDamageCaused = hit.MaxDamageCaused = _damage;
         hit.TargetLayerMask = EnemyMask;
+        if (!isNew) return;
+        (hit.HitDamageableEvent ??= new UnityEvent<Health>()).AddListener(OnBlow);
+        weapon.WeaponState.OnStateChange += () =>
+        {
+            if (weapon.WeaponState.CurrentState == Weapon.WeaponStates.WeaponUse) HitWall();
+        };
     }
 
     /// <summary>Starts a fight when an enemy is in sight, or runs away from it.</summary>
@@ -945,6 +1203,9 @@ public class SquadOrderRunner : MonoBehaviour
             StopPath();
             if (_weapon.WeaponAimComponent) _weapon.WeaponAimComponent.SetCurrentAim(direction.normalized, true);
             _weapon.ShootStart();
+            if (_shoots) return;
+            Engage(victim, Time.time + 0.2f); // every frame, for as long as they reach each other
+            StepUp(victim);
         }
         else if (Time.time >= _nextThink)
         {
@@ -962,11 +1223,43 @@ public class SquadOrderRunner : MonoBehaviour
         }
     }
 
+    // ===== Breaking a fragile wall =====
+
+    private void UpdateBreaking()
+    {
+        if (!_wall || _wall.IsBroken)
+        {
+            CancelOrder();
+            return;
+        }
+
+        if (KeepWalking()) return;
+        if (DistanceLeft > CrowdedRadius)
+        {
+            CancelOrder(); // stuck on the way
+            return;
+        }
+
+        StopPath();
+        if (_weapon.WeaponAimComponent) _weapon.WeaponAimComponent.SetCurrentAim(_wall.transform.forward, true);
+        _weapon.ShootStart();
+    }
+
+    /// <summary>The weapon strikes. It hurts only bodies, a wall counts its blows here: the one the fighter was sent to, or the one the player has led it to.</summary>
+    private void HitWall()
+    {
+        if (!_profile || !TribeBehavior.IsFighter(_profile.Role)) return;
+        FragileWall wall = Current == Order.Break ? _wall : Available ? null : FragileWall.Beside(transform.position, MeleeRange);
+        if (wall) wall.Hit();
+    }
+
     /// <summary>Back to the work the fight has interrupted.</summary>
     private void Resume(Order order)
     {
         bool exploring = _exploring, prospecting = _prospecting, automatic = IsAutomatic;
+        FragileWall wall = _wall;
         Begin(order);
+        _wall = wall;
         _exploring = exploring;
         _prospecting = prospecting;
         IsAutomatic = automatic;
@@ -986,6 +1279,13 @@ public class SquadOrderRunner : MonoBehaviour
         {
             Resume(Order.Explore);
             WalkTo(transform.position); // it has arrived, so the next frame looks for the fog again
+            return;
+        }
+
+        if (_wall && !_wall.IsBroken)
+        {
+            Resume(Order.Break);
+            WalkTo(_wallPlace);
             return;
         }
 

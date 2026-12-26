@@ -12,8 +12,8 @@ public sealed class RoundWindow : MonoBehaviour
 {
     private const float BossBarStep = 8f; // one block of the progress bar
     private static readonly Color Disabled = new Color32(128, 128, 128, 255);
-    private static readonly RoundConditions[] Conditions = { RoundConditions.Dark, RoundConditions.Crowd, RoundConditions.AngryBoss };
-    private static readonly string[] ConditionTitles = { "Без ламп", "Толпа", "Злой босс" };
+    private static readonly RoundConditions[] Conditions = { RoundConditions.Crowd, RoundConditions.AngryBoss, RoundConditions.TwoBosses };
+    private static readonly string[] ConditionTitles = { "Толпа", "Злой босс", "Два босса" };
     private static readonly (AltarGifts gift, string title)[] GiftTitles =
         { (AltarGifts.Fury, "Ярость"), (AltarGifts.ThickCardboard, "Толстый картон"), (AltarGifts.QuickFeet, "Быстрые ноги"), (AltarGifts.Bounty, "Щедрость") };
 
@@ -22,7 +22,7 @@ public sealed class RoundWindow : MonoBehaviour
     [SerializeField] private Slider _distance;
     [SerializeField] private TMP_Text _distanceText;
     [SerializeField, Tooltip("In the order of CorridorSide")] private Toggle[] _exits;
-    [SerializeField, Tooltip("Dark, Crowd, AngryBoss")] private Toggle[] _conditions;
+    [SerializeField, Tooltip("Crowd, AngryBoss, TwoBosses")] private Toggle[] _conditions;
     [SerializeField, Tooltip("In the order of the conditions")] private TMP_Text[] _conditionNames;
     [SerializeField] private TMP_Text _conditionsCaption;
     [SerializeField] private TMP_Text _threat;
@@ -149,12 +149,24 @@ public sealed class RoundWindow : MonoBehaviour
                Loc.F("За босса: {0}, душ: {1}", RoundManager.BossReward(distance, perks, conditions), RoundManager.BossSouls(distance, conditions));
     }
 
-    /// <summary>Conditions of the round and gifts of its altars, empty without them.</summary>
-    public static string Extras(RoundConditions conditions, AltarGifts gifts)
+    /// <summary>Conditions of the round, gifts of its altars and the tape, empty without them. Two lines: there is no place for the third.</summary>
+    public static string Extras(RoundConditions conditions, AltarGifts gifts, int tapes)
     {
         string hard = string.Join(", ", Conditions.Where(one => (conditions & one) != 0).Select(one => Loc.T(ConditionTitles[Array.IndexOf(Conditions, one)]).ToLower()));
         string given = string.Join(", ", GiftTitles.Where(one => (gifts & one.gift) != 0).Select(one => Loc.T(one.title).ToLower()));
-        return (hard == "" ? "" : "\n" + Loc.F("Условия: {0}", hard)) + (given == "" ? "" : "\n" + Loc.F("Дары: {0}", given));
+        string tape = tapes == 0 ? "" : Loc.F("Скотч: {0}", tapes);
+        if (given != "") given = Loc.F("Дары: {0}", given) + (tape == "" ? "" : ". ");
+        return (hard == "" ? "" : "\n" + Loc.F("Условия: {0}", hard)) + (given + tape == "" ? "" : "\n" + given + tape);
+    }
+
+    /// <summary>The line cut with "…" to the width of the text: the facts have room for one such line only.</summary>
+    public static string OneLine(TMP_Text text, string line)
+    {
+        float width = text.rectTransform.rect.width;
+        if (text.GetPreferredValues(line).x <= width) return line;
+        do line = line.Substring(0, line.Length - 1);
+        while (line.Length > 0 && text.GetPreferredValues(line + "…").x > width);
+        return line + "…";
     }
 
     private void RefreshProgress(RoundManager rounds)
@@ -169,13 +181,16 @@ public sealed class RoundWindow : MonoBehaviour
         _facts.text = Loc.F("Длина коридора: {0} клеток ({1})", rounds.Distance, Loc.T(RoundManager.DifficultyName(rounds.Distance))) + "\n" +
                       Loc.F("Врагов осталось: {0}", rounds.EnemiesLeft) + "\n" +
                       Loc.F("Племя: {0}, груз: {1}", tribe.Count, tribe.Sum(unit => unit.Gatherer ? unit.Gatherer.Cargo : 0)) +
-                      Extras(rounds.Conditions, rounds.Gifts);
+                      Extras(rounds.Conditions, rounds.Gifts, rounds.Tapes);
+        string left = RoundJournal.Current?.Left();
+        if (!string.IsNullOrEmpty(left)) _facts.text += "\n" + OneLine(_facts, left);
 
-        float health = rounds.Boss ? Mathf.Max(0f, rounds.Boss.CurrentHealth) : 0f;
-        float maximum = rounds.Boss ? rounds.Boss.MaximumHealth : 1f;
+        float health = rounds.Bosses.Sum(boss => boss.CurrentHealth);
+        // Twins have the same health. One that fell before loading is not there to be asked.
+        float maximum = rounds.Boss ? rounds.Boss.MaximumHealth * (RoundManager.Has(RoundConditions.TwoBosses) ? 2f : 1f) : 1f;
         float width = ((RectTransform)_bossBar.parent).rect.width - 4f;
         _bossBar.sizeDelta = new Vector2(Mathf.Ceil(width * health / maximum / BossBarStep) * BossBarStep, _bossBar.sizeDelta.y);
-        bool hidden = rounds.Boss && !rounds.Boss.gameObject.activeInHierarchy && health > 0f; // sleeps in the fog
+        bool hidden = health > 0f && rounds.Bosses.All(boss => !boss.gameObject.activeInHierarchy); // sleeps in the fog
         _bossHealth.text = hidden ? Loc.T("не найден") : health > 0f ? Loc.F("{0:0} из {1:0}", health, maximum) : Loc.T("повержен");
 
         _return.interactable = rounds.State != RoundState.Lost;

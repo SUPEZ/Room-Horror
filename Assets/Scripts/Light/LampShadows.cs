@@ -92,6 +92,7 @@ public class LampShadows : MonoBehaviour
 
     private StagedDungeonGenerationManager _generator;
     private RoundLayout _layout;
+    private int _openedHidden;
     private LampShadowWalls.Wall[] _walls;
     private readonly Dictionary<Vector3, (int First, int End)> _wallsOfLamps = new Dictionary<Vector3, (int, int)>();
     private readonly Dictionary<Light, bool> _carried = new Dictionary<Light, bool>();
@@ -144,10 +145,11 @@ public class LampShadows : MonoBehaviour
     private void Prepare(NativeArray<VisibleLight> lights)
     {
         using ProfilerMarker.AutoScope scope = Marker.Auto();
-        bool newWalls = _generator.MainRoomIsReady && (_walls == null || _layout != _generator.Layout);
+        bool newWalls = _generator.MainRoomIsReady && (_walls == null || _layout != _generator.Layout || _layout != null && _openedHidden != _layout.OpenedHidden);
         if (newWalls)
         {
             _layout = _generator.Layout;
+            _openedHidden = _layout?.OpenedHidden ?? 0;
             _walls = LampShadowWalls.Build(_generator);
             _carried.Clear();
         }

@@ -19,7 +19,9 @@ public enum SoundId
     // Kinds of enemies
     EnemyShot, BombFuse, BombBlast, ShieldHit, ShieldBroken, BossRage,
     // Places of the dungeon
-    AltarGift, ShopDeal
+    AltarGift, ShopDeal,
+    // The dungeon master talks, a tape saves a tribesman, fragile walls, blows of a fight that hurt nobody
+    MasterTalk, TapeSaved, WallFound, WallHit, WallBroken, Scuffle
 }
 
 /// <summary>How every event sounds. The files have one peak, so only the volume makes one event louder than another.</summary>

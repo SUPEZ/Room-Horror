@@ -17,6 +17,8 @@ public static class GameSettings
         /// <summary>Part of the screen the main windows cover together. 0 chooses it by the resolution.</summary>
         public float InterfaceSize;
         public bool Snapping = true;
+        /// <summary>The role whose cards stand first in the squad window.</summary>
+        public CharacterRoleType SquadFirst = CharacterRoleType.Warrior;
         public bool VSync = true;
         /// <summary>Extra exposure in stops.</summary>
         public float Brightness;

@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using GameModes;
 using UnityEngine;
 using UnityEngine.UI;
@@ -42,6 +43,7 @@ public sealed class HeroSelectionListView : MonoBehaviour
 
         _bindingRoutine = null;
         _selection.SelectionChanged += Refresh;
+        GameSettings.Changed += Refresh; // the first role
         Refresh();
     }
 
@@ -49,7 +51,8 @@ public sealed class HeroSelectionListView : MonoBehaviour
     {
         if (_selection == null) return;
 
-        var selected = _selection.SelectedUnits;
+        // Only the cards are sorted: the order of the selection and of the orders stays.
+        var selected = _selection.SelectedUnits.OrderBy(unit => unit ? RankOf(unit.GetComponent<CharacterRoleProfile>()) : 0f).ToList();
         var selectedSet = new HashSet<GameObject>(selected);
         var removed = new List<GameObject>();
         foreach (var pair in _cards)
@@ -79,6 +82,13 @@ public sealed class HeroSelectionListView : MonoBehaviour
         }
     }
 
+    private static float RankOf(CharacterRoleProfile unit)
+    {
+        if (!unit) return float.MaxValue;
+        if (unit.Role == GameSettings.Current.SquadFirst) return -1f;
+        return unit.Role == CharacterRoleType.Guard ? (float)CharacterRoleType.Warrior + 0.5f : (float)unit.Role;
+    }
+
     private HeroSelectionItemView AcquireCard()
     {
         HeroSelectionItemView card;
@@ -105,6 +115,7 @@ public sealed class HeroSelectionListView : MonoBehaviour
         if (_bindingRoutine != null) StopCoroutine(_bindingRoutine);
         _bindingRoutine = null;
         if (_selection != null) _selection.SelectionChanged -= Refresh;
+        GameSettings.Changed -= Refresh;
         foreach (var card in _cards.Values)
         {
             if (card == null) continue;

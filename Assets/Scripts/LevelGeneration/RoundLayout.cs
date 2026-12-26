@@ -18,7 +18,9 @@ public enum RoundPerks
     RichVeins = 64,
     OldMap = 128,
     /// <summary>A camp near the middle of a long round.</summary>
-    Camp = 256
+    Camp = 256,
+    /// <summary>Halls with columns, pits and hidden rooms. Every new round has them, a round of an older slot has none.</summary>
+    Buildings = 512
 }
 
 /// <summary>
@@ -44,12 +46,16 @@ public sealed class RoundLayout
         Storage,
         /// <summary>A blueprint of an unknown machine lies on the floor.</summary>
         Blueprint,
-        /// <summary>A map on the floor opens the fog around.</summary>
-        Map,
+        /// <summary>A roll of tape saves one tribesman.</summary>
+        Tape,
         /// <summary>A caged tribesman who joins the tribe, guarded.</summary>
         Captive,
         /// <summary>Heals like the base and takes cargo.</summary>
-        Camp
+        Camp,
+        /// <summary>A huge hall on the main way, the corridor goes in on one side and out on another.</summary>
+        Hangar,
+        /// <summary>Behind a fragile wall, nobody knows about it until a scientist finds the wall.</summary>
+        Hidden
     }
 
     public readonly struct Room
@@ -64,8 +70,17 @@ public sealed class RoundLayout
         public readonly Vector2Int Outward;
         /// <summary>Cells to walk from the base door to the door of the room.</summary>
         public readonly int Depth;
+        /// <summary>Only in a hangar: the second doorway, the main corridor goes on there.</summary>
+        public readonly Vector2Int Exit, ExitOutward;
+        /// <summary>Cells of the rectangle that are not in the room: columns of a hangar, the corners beside the entrance of a hidden room.</summary>
+        public readonly IReadOnlyList<Vector2Int> Missing;
+        /// <summary>Only in a hangar: where groups of enemies stand.</summary>
+        public readonly IReadOnlyList<Vector2Int> Posts;
+        /// <summary>Only in a hangar: places of resources, the last one is for a cache.</summary>
+        public readonly IReadOnlyList<Vector2Int> Stock;
 
-        public Room(RoomKind kind, ResourceType resource, RectInt cells, Vector2Int door, Vector2Int outward, int depth)
+        public Room(RoomKind kind, ResourceType resource, RectInt cells, Vector2Int door, Vector2Int outward, int depth,
+            Vector2Int exit = default, Vector2Int exitOutward = default, IReadOnlyList<Vector2Int> missing = null, IReadOnlyList<Vector2Int> posts = null, IReadOnlyList<Vector2Int> stock = null)
         {
             Kind = kind;
             Resource = resource;
@@ -73,14 +88,27 @@ public sealed class RoundLayout
             Door = door;
             Outward = outward;
             Depth = depth;
+            Exit = exit;
+            ExitOutward = exitOutward;
+            Missing = missing ?? Array.Empty<Vector2Int>();
+            Posts = posts ?? Array.Empty<Vector2Int>();
+            Stock = stock ?? Array.Empty<Vector2Int>();
         }
 
         public bool IsGuarded => Kind == RoomKind.Enemies || Kind == RoomKind.Storage || Kind == RoomKind.Captive;
+        /// <summary>Always a cell with a floor.</summary>
         public Vector2Int Center => Cells.min + Cells.size / 2;
+
+        public bool Contains(Vector2Int cell)
+        {
+            if (!Cells.Contains(cell)) return false;
+            for (int i = 0; i < Missing.Count; i++) if (Missing[i] == cell) return false;
+            return true;
+        }
 
         public IEnumerable<Vector2Int> AllCells
         {
-            get { foreach (var cell in Cells.allPositionsWithin) yield return cell; }
+            get { foreach (var cell in Cells.allPositionsWithin) if (Contains(cell)) yield return cell; }
         }
     }
 
@@ -108,7 +136,7 @@ public sealed class RoundLayout
         }
     }
 
-    /// <summary>Main corridor, from the cell behind the base door to the cell in front of the boss door.</summary>
+    /// <summary>Main way, from the cell behind the base door to the cell in front of the boss door. In a hangar its cells belong to the room, not to the corridor.</summary>
     public readonly List<Vector2Int> Path = new List<Vector2Int>();
     /// <summary>Every corridor cell: the main path, passages to side rooms and dead ends.</summary>
     public readonly List<Vector2Int> Corridor = new List<Vector2Int>();
@@ -118,7 +146,10 @@ public sealed class RoundLayout
     public readonly List<Vector2Int> Ambushes = new List<Vector2Int>();
     public readonly List<Room> Rooms = new List<Room>();
     public readonly List<Lamp> Lamps = new List<Lamp>();
+    /// <summary>Cells of rooms with a hole instead of the floor. One sees over them, but nobody walks or stands there.</summary>
+    public readonly List<Vector2Int> Pits = new List<Vector2Int>();
 
+    private readonly HashSet<int> _openWalls = new HashSet<int>();
     private readonly RectInt _base;
     private readonly Vector2Int _baseDoor;
     private readonly HashSet<Vector2Int> _occupied = new HashSet<Vector2Int>();
@@ -153,6 +184,12 @@ public sealed class RoundLayout
         return IsDoorway(first, from, to) || IsDoorway(second, to, from);
     }
 
+    /// <summary>The fragile wall of a hidden room is broken: one can go in from now on.</summary>
+    public void OpenHidden(int room) => _openWalls.Add(room);
+
+    /// <summary>How many hidden rooms are open, for those who keep something worked out from AreLinked.</summary>
+    public int OpenedHidden => _openWalls.Count;
+
     /// <summary>Cells to walk from the base door, 0 outside of the round.</summary>
     public int DepthOf(Vector2Int cell) => _roomOf.TryGetValue(cell, out int room) ? Rooms[room].Depth : _depth.TryGetValue(cell, out int depth) ? depth : 0;
 
@@ -171,7 +208,8 @@ public sealed class RoundLayout
 
     private bool IsDoorway(int area, Vector2Int inside, Vector2Int outside) =>
         area == BaseArea ? inside == _baseDoor && outside == Path[0]
-        : area >= 0 && inside == Rooms[area].Door && outside == inside + Rooms[area].Outward;
+        : area >= 0 && (inside == Rooms[area].Door && outside == inside + Rooms[area].Outward && (Rooms[area].Kind != RoomKind.Hidden || _openWalls.Contains(area))
+            || inside == Rooms[area].Exit && outside == inside + Rooms[area].ExitOutward);
 
     // ===== Planning =====
 
@@ -179,7 +217,13 @@ public sealed class RoundLayout
     {
         bool Has(RoundPerks perk) => (perks & perk) != 0;
 
-        if (!TryBuildPath(random, exit, length)) return false;
+        // Without Buildings nothing below asks random for one number more or less: rounds of older slots must stay as they were.
+        bool hasBuildings = Has(RoundPerks.Buildings);
+        if (!TryBuildPath(random, exit, length, hasBuildings ? HangarsAt(length) : 0)) return false;
+        // Groups of a hangar come instead of some rooms with enemies, otherwise the round would be half as hard again.
+        int spared = 0;
+        foreach (var room in Rooms) spared += room.Posts.Count;
+        spared = (spared + 1) / 2;
 
         // What every round has. The first finds lie near the base, in front of the enemies.
         if (Has(RoundPerks.Blueprint) && !TryAddBranch(random, RoomKind.Blueprint, ResourceType.None, 2, SafeDepth)) return false;
@@ -194,25 +238,214 @@ public sealed class RoundLayout
         for (int i = length / 3; i > 0; i--)
         {
             int dice = random.Next(100);
-            if (dice < 27) TryAddBranch(random, RoomKind.Enemies, ResourceType.None, SafeDepth, int.MaxValue);
+            if (dice < 27 && spared > 0) spared--;
+            else if (dice < 27) TryAddBranch(random, RoomKind.Enemies, ResourceType.None, SafeDepth, int.MaxValue);
             else if (dice < 52) TryAddBranch(random, RoomKind.Resources, ResourceType.None, 2, int.MaxValue);
             else if (dice < 62) TryAddBranch(random, RoomKind.Storage, ResourceType.None, SafeDepth, int.MaxValue);
-            else if (dice < 69) TryAddBranch(random, RoomKind.Map, ResourceType.None, SafeDepth, int.MaxValue);
+            else if (dice < 69) TryAddBranch(random, RoomKind.Tape, ResourceType.None, SafeDepth, int.MaxValue);
             else if (dice < 75) TryAddBranch(random, RoomKind.Captive, ResourceType.None, SafeDepth, int.MaxValue);
             else TryAddDeadEnd(random, 2, int.MaxValue);
         }
 
         // A quiet corridor keeps every second ambush.
         for (int i = random.Next(24, 30), number = 0; i < Path.Count - 8; i += random.Next(16, 26), number++)
-            if (!Has(RoundPerks.QuietHalls) || number % 2 == 1) Ambushes.Add(Path[i]);
+            if ((!Has(RoundPerks.QuietHalls) || number % 2 == 1) && !IsAtHangar(i)) Ambushes.Add(Path[i]);
 
         // The last ones: the rest of the plan is the same as without them.
         if (Has(RoundPerks.ExtraStorage) && !TryAddBranch(random, RoomKind.Storage, ResourceType.None, SafeDepth, int.MaxValue)) return false;
         if (Has(RoundPerks.Captive) && !Rooms.Exists(room => room.Kind == RoomKind.Captive)
             && !TryAddBranch(random, RoomKind.Captive, ResourceType.None, SafeDepth, int.MaxValue)) return false;
         if (Has(RoundPerks.Camp) && length >= 60 && !TryAddBranch(random, RoomKind.Camp, ResourceType.None, length * 2 / 5, length * 3 / 5)) return false;
+        if (hasBuildings)
+        {
+            DigPits(random);
+            HideRooms(random, length);
+        }
         HangLamps(random);
         return true;
+    }
+
+    // ===== Hangars, pits and hidden rooms =====
+
+    private static int HangarsAt(int length) => length < 30 ? 0 : length < 75 ? 1 : length < 120 ? 2 : 3;
+
+    /// <summary>The main way goes on through a hall: in on one side and out on the opposite one. Its cells count for the distance to the boss like those of a corridor.</summary>
+    /// <returns>Cells of the way in the hall, 0 when it does not fit.</returns>
+    private int TryAddHangar(System.Random random, Vector2Int direction, int left)
+    {
+        var parent = Path[Path.Count - 1];
+        var side = new Vector2Int(direction.y, direction.x);
+        // The farther from the base, the bigger.
+        int Grown(int most) => random.Next((most + 1) / 2, most + 1);
+        int across = 7 + Grown(Mathf.Min(4, Path.Count / 20)), along = 6 + Grown(Mathf.Min(3, Path.Count / 25));
+        if (random.Next(2) == 0) (across, along) = (along, across);
+        int entrance = random.Next(1, across - 1), shift = random.Next(1, across - 1) - entrance, turn = random.Next(1, along - 1);
+        if (along + Mathf.Abs(shift) > left) return 0;
+
+        var door = parent + direction;
+        var area = Span(door - side * entrance, door + side * (across - 1 - entrance) + direction * (along - 1));
+        var cells = new List<Vector2Int>();
+        foreach (var cell in area.allPositionsWithin) cells.Add(cell);
+        if (!Fits(cells, parent)) return 0;
+
+        var way = Line(parent, direction, turn + 1);
+        way.AddRange(Line(way[way.Count - 1], side * Math.Sign(shift), Mathf.Abs(shift)));
+        way.AddRange(Line(way[way.Count - 1], direction, along - 1 - turn));
+        var exit = way[way.Count - 1];
+
+        // Columns stand away from the walls and nothing touches anything else, not even at a corner: one can always walk around.
+        var free = new List<Vector2Int>(cells);
+        free.RemoveAll(cell => way.Contains(cell) || cell == area.min + area.size / 2);
+        List<Vector2Int> Block(int count, bool atWalls, out int left)
+        {
+            var blocked = new List<Vector2Int>();
+            for (int tries = 60; count > 0 && tries > 0 && free.Count > 0; tries--)
+            {
+                var block = new List<Vector2Int> { free[random.Next(free.Count)] };
+                if (random.Next(2) == 0) block.Add(block[0] + Directions[random.Next(4)]);
+                if (!block.TrueForAll(cell => free.Contains(cell) && (atWalls || cell.x > area.xMin && cell.x < area.xMax - 1 && cell.y > area.yMin && cell.y < area.yMax - 1))) continue;
+                blocked.AddRange(block);
+                free.RemoveAll(cell => block.Exists(other => IsBeside(cell, other)));
+                count--;
+            }
+            left = count;
+            return blocked;
+        }
+        var columns = Block(random.Next(1, 5), false, out _);
+        int holes = random.Next(2, 5);
+        var pits = Block(holes, true, out int notDug);
+
+        // Nobody waits at the entrance: an enemy sees less far than three cells.
+        cells.RemoveAll(cell => columns.Contains(cell) || pits.Contains(cell));
+        var posts = Scatter(random, cells.FindAll(cell => Distance(cell, door) > 2 && Distance(cell, exit) > 1), cells.Count < 60 ? 2 : 3, 4);
+        cells.RemoveAll(cell => way.Contains(cell) || Distance(cell, door) < 2 || Distance(cell, exit) < 2);
+        var stock = new List<Vector2Int>();
+        int nodes = random.Next(3, 6), corner = random.Next(4);
+        for (; nodes >= 0 && cells.Count > 0; nodes--, corner++)
+        {
+            // The cache is the last one: at a wall, as far from both doors as it can be.
+            // A node cuts a hole in the NavMesh: between a pit and a wall it would close the corner behind it, so rather not beside them.
+            var target = new Vector2Int((corner & 1) == 0 ? area.xMin : area.xMax - 1, (corner & 2) == 0 ? area.yMin : area.yMax - 1);
+            int Rank(Vector2Int cell) => nodes > 0 ? Distance(cell, target) * 4 + random.Next(6) + (columns.Exists(other => IsBeside(cell, other)) || pits.Exists(other => IsBeside(cell, other)) ? 100 : 0)
+                : -Mathf.Min(Distance(cell, door), Distance(cell, exit)) * 4 + (cell.x == area.xMin || cell.x == area.xMax - 1 || cell.y == area.yMin || cell.y == area.yMax - 1 ? 0 : 100);
+            var ranks = cells.ConvertAll(Rank);
+            var place = cells[ranks.IndexOf(Min(ranks))];
+            stock.Add(place);
+            cells.RemoveAll(cell => IsBeside(cell, place));
+        }
+        if (columns.Count == 0 || holes - notDug < 2 || posts.Count < 2 || stock.Count < 4) return 0;
+
+        foreach (var cell in area.allPositionsWithin)
+        {
+            _occupied.Add(cell);
+            if (!columns.Contains(cell)) _roomOf[cell] = Rooms.Count;
+        }
+        Rooms.Add(new Room(RoomKind.Hangar, ResourceType.None, area, door, -direction, Path.Count + 1, exit, direction, columns, posts, stock));
+        Pits.AddRange(pits);
+        Path.AddRange(way);
+        return way.Count;
+    }
+
+    private static int Min(List<int> numbers)
+    {
+        int min = int.MaxValue;
+        foreach (int number in numbers) min = Mathf.Min(min, number);
+        return min;
+    }
+
+    /// <summary>Some of these cells, no two of them nearer than this.</summary>
+    private static List<Vector2Int> Scatter(System.Random random, List<Vector2Int> cells, int count, int distance)
+    {
+        var chosen = new List<Vector2Int>();
+        while (chosen.Count < count && cells.Count > 0)
+        {
+            var place = cells[random.Next(cells.Count)];
+            chosen.Add(place);
+            cells.RemoveAll(cell => Distance(cell, place) < distance);
+        }
+        return chosen;
+    }
+
+    private static int Distance(Vector2Int a, Vector2Int b) => Mathf.Abs(a.x - b.x) + Mathf.Abs(a.y - b.y);
+
+    private static bool IsBeside(Vector2Int a, Vector2Int b) => Mathf.Abs(a.x - b.x) <= 1 && Mathf.Abs(a.y - b.y) <= 1;
+
+    private static RectInt Span(Vector2Int corner, Vector2Int opposite)
+    {
+        var min = Vector2Int.Min(corner, opposite);
+        return new RectInt(min, Vector2Int.Max(corner, opposite) - min + Vector2Int.one);
+    }
+
+    private bool IsAtHangar(int step)
+    {
+        const int near = 6;
+        foreach (var room in Rooms)
+            if (room.Kind == RoomKind.Hangar && step >= Path.IndexOf(room.Door) - near && step <= Path.IndexOf(room.Exit) + near) return true;
+        return false;
+    }
+
+    /// <summary>Now and then a big room has a pit too.</summary>
+    private void DigPits(System.Random random)
+    {
+        foreach (var room in Rooms)
+        {
+            if (room.Kind != RoomKind.Enemies && room.Kind != RoomKind.Storage || room.Cells.width < 4 || room.Cells.height < 4 || random.Next(3) > 0) continue;
+            var cells = new List<Vector2Int>();
+            foreach (var cell in room.AllCells) if (cell != room.Center && Distance(cell, room.Door) > 1) cells.Add(cell);
+            Pits.Add(cells[random.Next(cells.Count)]);
+        }
+    }
+
+    /// <summary>Rooms without a door, spread along the round. A round stays without one when there is no place for it.</summary>
+    private void HideRooms(System.Random random, int length)
+    {
+        int count = length < 60 ? 1 : length < 110 ? 2 : 3;
+        for (int i = 0; i < count; i++)
+            if (!TryHideRoom(random, Mathf.Max(SafeDepth, length * i / count), length * (i + 1) / count)) TryHideRoom(random, SafeDepth, int.MaxValue);
+    }
+
+    private bool TryHideRoom(System.Random random, int minDepth, int maxDepth)
+    {
+        foreach (var parent in Junctions(random, minDepth, maxDepth))
+        {
+            var direction = Sideways(random, random.Next(2) == 0 ? Vector2Int.up : Vector2Int.right);
+            for (int turn = 0; turn < 4; turn++, direction = new Vector2Int(direction.y, -direction.x))
+            {
+                // The entrance is a cell of its own: the room itself keeps away from the corridor, as all the others do.
+                int width = random.Next(2, 4), depth = random.Next(2, 4);
+                var side = new Vector2Int(direction.y, direction.x);
+                var entrance = parent + direction;
+                var corner = entrance - side * (width / 2);
+                var area = Span(corner, corner + side * (width - 1) + direction * depth);
+                var missing = Line(corner - side, side, width);
+                missing.Remove(entrance);
+                var cells = new List<Vector2Int>();
+                foreach (var cell in area.allPositionsWithin) if (!missing.Contains(cell)) cells.Add(cell);
+                if (!Fits(cells, parent)) continue;
+
+                _occupied.UnionWith(cells);
+                foreach (var cell in cells) _roomOf[cell] = Rooms.Count;
+                Rooms.Add(new Room(RoomKind.Hidden, ResourceType.None, area, entrance, -direction, _depth[parent] + 1, missing: missing));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool IsHiddenEntrance(Vector2Int from, Vector2Int to) =>
+        _roomOf.TryGetValue(to, out int room) && Rooms[room].Kind == RoomKind.Hidden && to == Rooms[room].Door && from == to + Rooms[room].Outward;
+
+    /// <summary>On the walls and on the columns, no two of them close together.</summary>
+    private void LightHangar(System.Random random, Room hangar)
+    {
+        var cells = new List<Vector2Int>(hangar.AllCells);
+        cells.RemoveAll(cell => cell == hangar.Door || cell == hangar.Exit);
+        while (cells.Count > 0)
+        {
+            var cell = cells[random.Next(cells.Count)];
+            cells.Remove(cell);
+            if (TryHangLamp(random, cell, hangar.Depth, false)) cells.RemoveAll(other => Distance(other, cell) < 4);
+        }
     }
 
     /// <summary>A lamp for every few corridor cells and one or two for a room.</summary>
@@ -227,6 +460,12 @@ public sealed class RoundLayout
 
         foreach (var room in Rooms)
         {
+            if (room.Kind == RoomKind.Hangar)
+            {
+                LightHangar(random, room);
+                continue;
+            }
+
             var center = room.Center;
             var walls = new List<Vector2Int>
             {
@@ -236,7 +475,7 @@ public sealed class RoundLayout
             for (int left = room.Cells.width * room.Cells.height > 12 ? 2 : 1; left > 0 && walls.Count > 0;)
             {
                 int pick = walls.Count == 4 ? 0 : random.Next(walls.Count); // the far wall of the usual view first
-                if (walls[pick] != room.Door && TryHangLamp(random, walls[pick], room.Depth, room.Kind == RoomKind.Boss)) left--;
+                if (walls[pick] != room.Door && room.Contains(walls[pick]) && TryHangLamp(random, walls[pick], room.Depth, room.Kind == RoomKind.Boss)) left--;
                 walls.RemoveAt(pick);
             }
         }
@@ -249,7 +488,7 @@ public sealed class RoundLayout
         for (int turn = random.Next(4) == 0 ? random.Next(1, 4) : 0, tries = 4; tries > 0; turn++, tries--)
         {
             wall = Directions[turn % 4];
-            if (AreLinked(cell, cell + wall)) continue;
+            if (AreLinked(cell, cell + wall) || IsHiddenEntrance(cell, cell + wall)) continue;
             Lamps.Add(new Lamp(cell, wall, depth, isAtBoss, random.Next(5) == 0));
             return true;
         }
@@ -258,18 +497,19 @@ public sealed class RoundLayout
 
     public static readonly Vector2Int[] Directions = { Vector2Int.up, Vector2Int.left, Vector2Int.right, Vector2Int.down };
 
-    private bool TryBuildPath(System.Random random, Vector2Int exit, int length)
+    private bool TryBuildPath(System.Random random, Vector2Int exit, int length, int hangars)
     {
         // Every second segment leads away from the base. Only the last one may turn back, so the boss door can face any side.
         var cell = _baseDoor;
         var direction = exit;
-        for (int left = length; left > 0;)
+        bool isAfterHangar = false;
+        for (int left = length, built = 0; left > 0;)
         {
             // The corridor runs more sideways than away from the base: the level gets wide, not only long.
             int segment = random.Next(MinSegment, direction == exit ? 7 : 11);
             if (left - segment < MinSegment) segment = left;
             left -= segment;
-            if (left == 0 && direction == exit && Path.Count > 0 && random.Next(2) == 0) direction = -exit;
+            if (left == 0 && direction == exit && Path.Count > 0 && !isAfterHangar && random.Next(2) == 0) direction = -exit;
 
             var cells = Line(cell, direction, segment);
             if (!Fits(cells, cell)) return false;
@@ -279,7 +519,17 @@ public sealed class RoundLayout
                 AddCorridor(next, Path.Count);
             }
             cell = Path[Path.Count - 1];
-            if (left > 0) direction = direction == exit ? Sideways(random, exit) : exit;
+            isAfterHangar = built < hangars && Path.Count >= length * (built + 1) / (hangars + 1) - MinSegment;
+            if (isAfterHangar)
+            {
+                // Straight in and straight out again. The lair is not right behind it.
+                int used = TryAddHangar(random, direction, left - SafeDepth);
+                if (used == 0) return false;
+                left -= used;
+                built++;
+                cell = Path[Path.Count - 1];
+            }
+            else if (left > 0) direction = direction == exit ? Sideways(random, exit) : exit;
         }
 
         return TryAddRoom(RoomKind.Boss, ResourceType.None, cell, new List<Vector2Int>(), direction, 5, 5);

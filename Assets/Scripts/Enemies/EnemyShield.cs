@@ -9,6 +9,9 @@ public sealed class EnemyShield : DamageResistanceProcessor
     [SerializeField, Min(1), Tooltip("Blows it takes")] private int _strength = 3;
     [SerializeField, Tooltip("Disappears when the shield is broken")] private GameObject _picture;
 
+    /// <summary>Blows it still takes.</summary>
+    public int Strength => _strength;
+
     /// <param name="damageApplied">False when the engine only asks how much it would be.</param>
     public override float ProcessDamage(float damage, List<TypedDamage> typedDamages, bool damageApplied)
     {

@@ -1183,7 +1183,7 @@ public static class RoundPlayCheck
         {
             RoundLayout.Room near = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Resources);
             Vector2Int lair = layout.Rooms.First(room => room.Kind == RoundLayout.RoomKind.Boss).Center;
-            return layout.Rooms.Count(room => room.IsGuarded) == 3 && Count(layout, RoundLayout.RoomKind.Storage) > 0 && Count(layout, RoundLayout.RoomKind.Map) + Count(layout, RoundLayout.RoomKind.Captive) == 0
+            return layout.Rooms.Count(room => room.IsGuarded) == 3 && Count(layout, RoundLayout.RoomKind.Storage) > 0 && Count(layout, RoundLayout.RoomKind.Tape) + Count(layout, RoundLayout.RoomKind.Captive) == 0
                 && layout.Rooms.All(room => room.Cells.Equals(near.Cells) || room.Depth >= near.Depth + 4)
                 && layout.Path.Take(5).All(cell => cell.y == layout.Path[0].y) && layout.Path.Take(7).All(cell => (cell - lair).sqrMagnitude > 36) && NextTo(near, layout).Any() && BehindWall(layout).Any();
         });

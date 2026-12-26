@@ -295,7 +295,7 @@ MonoBehaviour:
   - Id: 30
     Clips:
     - {fileID: 8300000, guid: 26a35f32bbeae1146a1ea4a81d6202af, type: 3}
-    Volume: 0.1
+    Volume: 0.06
     PitchSpread: 0
     Range: 0
     Voices: 1
@@ -304,7 +304,7 @@ MonoBehaviour:
   - Id: 31
     Clips:
     - {fileID: 8300000, guid: c422c31c0f8e09b47ac9a8e164a8b68d, type: 3}
-    Volume: 0.1
+    Volume: 0.08
     PitchSpread: 0
     Range: 0
     Voices: 1
@@ -383,4 +383,64 @@ MonoBehaviour:
     Range: 0
     Voices: 1
     Interval: 0
+    Yields: 0
+  - Id: 40
+    Clips:
+    - {fileID: 8300000, guid: 0ad11e23620e3be176db8888f93228f3, type: 3}
+    - {fileID: 8300000, guid: 32b71e9cd04069b24f586189a834585e, type: 3}
+    - {fileID: 8300000, guid: 582ad1832767bb5ff8dadce9634a088d, type: 3}
+    Volume: 0.2
+    PitchSpread: 0.04
+    Range: 45
+    Voices: 1
+    Interval: 1
+    Yields: 0
+  - Id: 41
+    Clips:
+    - {fileID: 8300000, guid: 78914e22d41db8bdfb3bd33117b21e3d, type: 3}
+    Volume: 0.35
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 42
+    Clips:
+    - {fileID: 8300000, guid: 18eec23241ebf414dac9bf3f0ee31bac, type: 3}
+    Volume: 0.5
+    PitchSpread: 0
+    Range: 0
+    Voices: 1
+    Interval: 0
+    Yields: 0
+  - Id: 43
+    Clips:
+    - {fileID: 8300000, guid: f3a49cd9d001b5700f4f9502257552c4, type: 3}
+    - {fileID: 8300000, guid: dbd9cf95b8ab1f61db3ec9e3bf00f93b, type: 3}
+    - {fileID: 8300000, guid: b1edb38f684f4e6e6c5681e2fb098ad5, type: 3}
+    Volume: 0.5
+    PitchSpread: 0.05
+    Range: 45
+    Voices: 3
+    Interval: 0.06
+    Yields: 0
+  - Id: 44
+    Clips:
+    - {fileID: 8300000, guid: 31b0a292a26f20324bab17fdeaa18f59, type: 3}
+    Volume: 0.6
+    PitchSpread: 0
+    Range: 60
+    Voices: 2
+    Interval: 0
+    Yields: 0
+  - Id: 45
+    Clips:
+    - {fileID: 8300000, guid: 17bb5ace3c91c7bc856e434e7225052f, type: 3}
+    - {fileID: 8300000, guid: 96b740fd00f32fe9d36ecb97f48c08d9, type: 3}
+    - {fileID: 8300000, guid: e301813862ab17a006191ded0f34529d, type: 3}
+    Volume: 0.16
+    PitchSpread: 0.06
+    Range: 35
+    Voices: 3
+    Interval: 0.12
     Yields: 0

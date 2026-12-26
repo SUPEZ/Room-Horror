@@ -19,6 +19,7 @@ public sealed class Automation : MonoBehaviour
     private const float SightMargin = 2f; // a worker stands beside the resource, not in it, and sees a body, not its centre
     private const float SameWall = 1.6f; // nearer than this a scientist already stands at it: the walls of one corridor cell are less than a metre apart, and it stops up to 0.7 m away from its own
     private const int WallTries = 5; // each asks for a way through the dungeon
+    private const float Hunch = 0.1f; // walls that hide a room seem so much nearer to a scientist: by pure chance one of them alone misses a third of them in half an hour at 60 cells and two thirds at 150
     private const int FindTries = 3; // a scout that cannot come close enough would go to the same find for ever, and the round would never end by itself
 
     /// <summary>Every switch is called after the node that gives it. In the order of the window.</summary>
@@ -213,7 +214,7 @@ public sealed class Automation : MonoBehaviour
         var runner = unit.GetComponent<SquadOrderRunner>();
         if (!unit.IsAiControlled || !runner.ActsItself || runner.Find) return false;
         // The work of scientists never ends, it does not count.
-        if (runner.Current is Order.Gather or Order.Explore or Order.Attack or Order.Heal) return false;
+        if (runner.Current is Order.Gather or Order.Explore or Order.Attack or Order.Heal or Order.Break) return false;
 
         // A wounded one comes back when it is whole.
         TribeGroup group = TribeBehavior.GroupOf(unit);
@@ -221,19 +222,17 @@ public sealed class Automation : MonoBehaviour
     }
 
     /// <summary>Living enemies without fog over them, the boss too. What sleeps in the fog is not active, but an enemy can also walk back into it.</summary>
-    private static IEnumerable<Health> SeenEnemies =>
+    public static IEnumerable<Health> SeenEnemies =>
         RoundManager.Instance.Enemies.Where(enemy => enemy.gameObject.activeInHierarchy && FogOfWar.Current.IsOpen(enemy.transform.position));
 
-    /// <summary>The boss and everybody so near that it would notice or chase those who fight there. Near along the way: it does neither through a wall.
+    /// <summary>A boss and everybody so near that it would notice or chase those who fight there. Near along the way: it does neither through a wall.
     /// A boss asleep in the fog counts too, a fight at its door wakes it.</summary>
-    private static bool IsAtBoss(Health enemy)
+    private static bool IsAtBoss(Health enemy) => enemy && RoundManager.Instance.Bosses.Any(boss =>
     {
-        Health boss = RoundManager.Instance.Boss;
-        if (!enemy || !boss || !IsAlive(boss)) return false;
         Vector3 lair = boss.transform.position;
         float radius = boss.GetComponent<SquadOrderRunner>().ChaseRadius;
         return enemy == boss || Vector3.Distance(enemy.transform.position, lair) < radius && enemy.TryGetComponent(out SquadOrderRunner runner) && runner.WayTo(lair) < radius;
-    }
+    });
 
     /// <summary>Workers who run away need no help.</summary>
     private static bool AttacksWorker(Health enemy) => enemy && enemy.GetComponent<SquadOrderRunner>().Target is Health victim && victim
@@ -264,7 +263,9 @@ public sealed class Automation : MonoBehaviour
                 return patient && runner.TryHeal(patient);
             default:
                 Health enemy = Nearest(runner, TargetsOf(group));
-                return enemy && runner.TryAttack(enemy);
+                if (enemy) return runner.TryAttack(enemy);
+                FragileWall wall = Nearest(runner, FragileWall.Found.Where(found => !found.IsBroken && !IsGuarded(found.transform.position)));
+                return wall && runner.TryBreak(wall);
         }
     }
 
@@ -302,7 +303,7 @@ public sealed class Automation : MonoBehaviour
         _walls ??= FogOfWar.Current.OpenWalls().ToList();
         Vector3 from = scientist.transform.position;
         // Enemies come last: every wall against every enemy is a hundred thousand distances in a long round.
-        foreach (Vector3 wall in _walls.Where(wall => Vector3.Distance(wall, from) > SameWall).OrderBy(wall => Vector3.Distance(wall, from) * Random.value)
+        foreach (Vector3 wall in _walls.Where(wall => Vector3.Distance(wall, from) > SameWall).OrderBy(wall => Vector3.Distance(wall, from) * Random.value * (FragileWall.CanFindFrom(wall) ? Hunch : 1f))
             .Where(wall => !IsGuarded(wall)).Take(WallTries))
             if (CanChoose(scientist, wall)) return scientist.TryInspect(wall);
         return false;

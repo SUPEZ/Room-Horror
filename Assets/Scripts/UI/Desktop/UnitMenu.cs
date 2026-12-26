@@ -3,10 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using GameModes;
 using GameResources;
+using MoreMountains.TopDownEngine;
 using UnityEngine;
 using Item = PopupMenu.Item;
 
-/// <summary>Right click on a tribesman or on a thing at the base: what can be done with it, its name and its properties.</summary>
+/// <summary>Right click on a tribesman, an enemy or a thing at the base: what can be done with it, its name and its properties.</summary>
 [RequireComponent(typeof(PopupMenu))]
 [AddComponentMenu("Room Horror/UI/Unit Menu")]
 public sealed class UnitMenu : MonoBehaviour
@@ -25,6 +26,7 @@ public sealed class UnitMenu : MonoBehaviour
         _selection = CameraManager.Instance.GetComponent<ManipulatorMode>();
         _selection.UnitMenuRequested += Open;
         _selection.BuildingMenuRequested += Open;
+        _selection.EnemyMenuRequested += Open;
     }
 
     private void OnDestroy()
@@ -32,6 +34,7 @@ public sealed class UnitMenu : MonoBehaviour
         if (!_selection) return;
         _selection.UnitMenuRequested -= Open;
         _selection.BuildingMenuRequested -= Open;
+        _selection.EnemyMenuRequested -= Open;
     }
 
     // ===== Tribesmen =====
@@ -130,7 +133,7 @@ public sealed class UnitMenu : MonoBehaviour
         {
             case CharacterRoleType.Warrior: return "бьёт больнее всех, первым лезет в драку и стережёт остальных.";
             case CharacterRoleType.Scout: return "бегает быстрее всех, видит дальше всех и разгоняет туман.";
-            case CharacterRoleType.Scientist: return "растит учёность у стола или в подземелье, работу ему даёт вкладка «Поведение». Пока он жив, станки дешевле.";
+            case CharacterRoleType.Scientist: return "растит учёность у стола или в подземелье, работу ему даёт окно «Поведение». Пока он жив, станки дешевле.";
             case CharacterRoleType.Guard: return "вдвое крепче других, но медленный: идёт вперёд и держит удар.";
             case CharacterRoleType.Medic: return "заклеивает раны всех соплеменников рядом, прямо в коне.";
             default: return "ищет в подземелье ресурсы, добывает их и носит данж-мастеру.";
@@ -138,6 +141,52 @@ public sealed class UnitMenu : MonoBehaviour
     }
 
     private static CharacterSpawner.RoleSpawnDefinition RoleOf(CharacterRoleProfile unit) => CharacterSpawner.Instance.GetRole(unit.Role);
+
+    // ===== Enemies =====
+
+    public void Open(Health enemy)
+    {
+        List<CharacterRoleProfile> tribe = CharacterTaskManager.Instance.RegisteredCharacters.ToList();
+        List<CharacterRoleProfile> fighters = tribe.Where(unit => TribeBehavior.IsFighter(unit.Role)).ToList();
+        List<CharacterRoleProfile> free = fighters.Where(unit => unit.GetComponent<SquadOrderRunner>().ActsItself).ToList();
+        var kind = enemy.GetComponent<EnemyKind>();
+        _menu.Show(Loc.T(kind.Title),
+            new Item(Loc.T("Атаковать свободным воином"), free.Count == 0 ? (Action)null : () =>
+            {
+                if (!IsGone(enemy) && !_selection.SendNearest(free, enemy.transform.position, runner => runner.TryAttack(enemy))) _selection.Refuse(Loc.T("Послать некого: дойти сюда никто не может"));
+            }),
+            Attack(Loc.T("Атаковать всеми воинами"), fighters, enemy),
+            Attack(Loc.T("Атаковать всем племенем"), tribe, enemy),
+            Item.Line,
+            new Item(Loc.T("Свойства"), () => ShowProperties(kind, enemy)));
+    }
+
+    private Item Attack(string caption, List<CharacterRoleProfile> units, Health enemy) => new Item(caption, units.Count == 0 ? (Action)null : () =>
+    {
+        if (IsGone(enemy)) return;
+        int accepted = units.Count(unit => unit && unit.IsAiControlled && unit.GetComponent<SquadOrderRunner>().TryAttack(enemy));
+        _selection.ReportOrder(accepted, units.Count);
+    });
+
+    // The game goes on while the menu is open.
+    private bool IsGone(Health enemy)
+    {
+        if (enemy && enemy.CurrentHealth > 0f) return false;
+        _selection.Refuse(Loc.T("Враг уже погиб"));
+        return true;
+    }
+
+    private void ShowProperties(EnemyKind kind, Health enemy)
+    {
+        if (IsGone(enemy)) return;
+        _messages.Show(new MessageBox.Message
+        {
+            Title = Loc.F("Свойства: {0}", Loc.T(kind.Title)),
+            Text = Loc.F("{0}: {1}", Loc.T(kind.Title), Loc.T(kind.Habit)) + "\n" +
+                   Loc.F("Здоровье: {0:0} из {1:0}", enemy.CurrentHealth, enemy.MaximumHealth) + "\n" +
+                   Loc.F("Урон: {0}", enemy.GetComponent<SquadOrderRunner>().Damage)
+        });
+    }
 
     // ===== Things on the grid =====
 

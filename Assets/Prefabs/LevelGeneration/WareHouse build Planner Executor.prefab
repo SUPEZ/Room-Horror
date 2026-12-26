@@ -825,6 +825,7 @@ MonoBehaviour:
   _doorInstructionId: 1
   _corridorClearInstructionId: 0
   _doorPrefab: {fileID: 3230716632533337444, guid: 8f0a25ab887092d4db719947db8b22e1, type: 3}
+  _pitPrefab: {fileID: 1804513947925325086, guid: fdc94ca270f483d4f98b437db42ef107, type: 3}
   _lampPrefab: {fileID: 2127125550859983813, guid: 78b3afddd8c7678468d4058cc982874c, type: 3}
   _lampColours:
     serializedVersion: 2
@@ -930,6 +931,7 @@ MonoBehaviour:
   _cache: {fileID: 3104828077178763974, guid: 2d17dc3f4fd7c444687f3ccf6e9e7690, type: 3}
   _altar: {fileID: 4596549455739431574, guid: affc813decc012140b0b1f20892081b3, type: 3}
   _shop: {fileID: 421435900763371943, guid: 6aa55c98aabfb61458d9e69ff87f268f, type: 3}
+  _fragileWall: {fileID: 6209107981590681299, guid: 50bfd05ae5dee6e4d9d029299c31c4a5, type: 3}
   _enemies:
   - {fileID: 5804439459281469238, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
   - {fileID: 1322010101350773086, guid: 9583f5f9bb296b54995d17094897f126, type: 3}

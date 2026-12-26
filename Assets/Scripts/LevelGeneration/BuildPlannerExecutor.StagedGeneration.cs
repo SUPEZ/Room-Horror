@@ -143,7 +143,8 @@ namespace FIMSpace.Generating
         }
 
         /// <summary>Paints an extra section on the grid and with the field setup of an already planned room.</summary>
-        public void PaintStagedSection(
+        /// <returns>The section with all its tiles, null when there is no such room.</returns>
+        public Transform PaintStagedSection(
             string plannerName,
             string sectionName,
             IEnumerable<Vector2Int> cells,
@@ -151,7 +152,7 @@ namespace FIMSpace.Generating
             int seed,
             Transform parent)
         {
-            if (!TryGetPlannedRoom(plannerName, out FieldPlanner planner)) return;
+            if (!TryGetPlannedRoom(plannerName, out FieldPlanner planner)) return null;
 
             GameObject section = new GameObject(sectionName);
             section.transform.SetParent(parent, false);
@@ -168,6 +169,7 @@ namespace FIMSpace.Generating
             painter.CellsInstructions = instructions;
             painter.SaveCells();
             painter.GenerateObjects();
+            return section.transform;
         }
 
         private bool TryGetPlannedRoom(string plannerName, out FieldPlanner planner)

@@ -13,6 +13,8 @@ public class StagedDungeonGenerationManager : MonoBehaviour
 {
     // One section of the corridor for a frame: all of a long one at once is seen as a hitch.
     private const int CorridorSection = 40;
+    private const int GroundLayer = 3;
+    private const float CellSize = 3f;
 
     public enum CorridorSide
     {
@@ -49,6 +51,9 @@ public class StagedDungeonGenerationManager : MonoBehaviour
 
     [Header("Exits")]
     [SerializeField, Tooltip("Stands in every exit of the base, the forward axis points out")] private BaseDoor _doorPrefab;
+
+    [Header("Pits")]
+    [SerializeField, Tooltip("One cell without a floor. Its children are the sides in the order of RoundLayout.Directions, parts of a side: the wall, the dark below it, the edge of a floor, the edge at a wall")] private GameObject _pitPrefab;
 
     [Header("Lamps")]
     [SerializeField] private Lamp _lampPrefab;
@@ -171,6 +176,7 @@ public class StagedDungeonGenerationManager : MonoBehaviour
             Add(RoundPerks.RichVeins, Upgrades.Has(UpgradeType.RichVeins));
             Add(RoundPerks.OldMap, Upgrades.Has(UpgradeType.OldMap));
             Add(RoundPerks.Camp, Upgrades.Has(UpgradeType.Camp));
+            Add(RoundPerks.Buildings, true);
             return perks;
         }
     }
@@ -347,7 +353,12 @@ public class StagedDungeonGenerationManager : MonoBehaviour
 
         // Joint rule of Warehouse.asset: the room cell holds the doorway, the corridor cell drops its wall towards it.
         var joints = new List<(Vector2Int cell, Vector2Int side)> { (layout.Path[0], -direction) };
-        foreach (RoundLayout.Room room in layout.Rooms) joints.Add((room.Door + room.Outward, -room.Outward));
+        foreach (RoundLayout.Room room in layout.Rooms)
+        {
+            // The wall in front of a hidden room stays: FragileWall takes it away.
+            if (room.Kind != RoundLayout.RoomKind.Hidden) joints.Add((room.Door + room.Outward, -room.Outward));
+            if (room.Kind == RoundLayout.RoomKind.Hangar) joints.Add((room.Exit + room.ExitOutward, -room.ExitOutward));
+        }
 
         var corridor = new HashSet<Vector2Int>(layout.Corridor);
         for (int start = 0; start < layout.Corridor.Count; start += CorridorSection)
@@ -372,13 +383,16 @@ public class StagedDungeonGenerationManager : MonoBehaviour
             yield return null;
 
             RoundLayout.Room room = layout.Rooms[i];
-            var instructions = new List<SpawnInstructionGuide> { CreateInstruction(room.Door, room.Outward, _doorInstructionId) };
-            _executor.PaintStagedSection(_mainRoomPlannerName, $"{room.Kind} room {i}", room.AllCells, instructions, Seed + i + 1, RoundRoot);
+            // A hidden room has no wall of its own at the corridor, there would be two of them in one place.
+            var instructions = new List<SpawnInstructionGuide> { CreateInstruction(room.Door, room.Outward, room.Kind == RoundLayout.RoomKind.Hidden ? _corridorClearInstructionId : _doorInstructionId) };
+            if (room.Kind == RoundLayout.RoomKind.Hangar) instructions.Add(CreateInstruction(room.Exit, room.ExitOutward, _doorInstructionId));
+            Transform section = _executor.PaintStagedSection(_mainRoomPlannerName, $"{room.Kind} room {i}", room.AllCells, instructions, Seed + i + 1, RoundRoot);
+            foreach (Vector2Int cell in layout.Pits)
+                if (room.Cells.Contains(cell)) DigPit(cell, section, layout);
         }
 
-        bool isDark = RoundManager.Has(RoundConditions.Dark);
         foreach (RoundLayout.Lamp lamp in layout.Lamps)
-            HangLamp(lamp.Cell, lamp.Wall, lamp.IsAtBoss ? _bossLampColour : _lampColours.Evaluate((float)lamp.Depth / _distanceToBoss), lamp.IsFaulty, RoundRoot, isDark);
+            HangLamp(lamp.Cell, lamp.Wall, lamp.IsAtBoss ? _bossLampColour : _lampColours.Evaluate((float)lamp.Depth / _distanceToBoss), lamp.IsFaulty, RoundRoot);
 
         yield return RebuildRuntimeNavMesh();
 
@@ -387,6 +401,34 @@ public class StagedDungeonGenerationManager : MonoBehaviour
         _expansionGenerated?.Invoke();
         Log($"Round generated: {_selectedCorridorSide} exit, {_distanceToBoss} cells to the boss, seed {Seed}.");
         _generationRoutine = null;
+    }
+
+    /// <summary>The NavMesh is made of the floor tiles, so nobody walks where there is none.</summary>
+    private void DigPit(Vector2Int cell, Transform section, RoundLayout layout)
+    {
+        Vector3 place = CellToWorld(cell);
+        foreach (Collider tile in section.GetComponentsInChildren<Collider>())
+            if (tile.gameObject.layer == GroundLayer && Vector3.ProjectOnPlane(tile.transform.position - place, Vector3.up).sqrMagnitude < 1f) tile.gameObject.SetActive(false);
+
+        Transform pit = Instantiate(_pitPrefab, place, Quaternion.identity, section).transform;
+        for (int i = 0; i < RoundLayout.Directions.Length; i++)
+        {
+            Vector2Int step = RoundLayout.Directions[i];
+            Transform side = pit.GetChild(i);
+            side.gameObject.SetActive(!layout.Pits.Contains(cell + step));
+
+            // As deep as the pit is long: then the camera, 45 degrees down, sees neither its end nor a piece of it outside of the room.
+            float dark = 0f;
+            for (Vector2Int next = cell - step; layout.Pits.Contains(next); next -= step) dark += CellSize;
+            Transform below = side.GetChild(1);
+            below.localScale = new Vector3(CellSize, dark, 1f);
+            below.localPosition += Vector3.down * (dark * 0.5f);
+            below.gameObject.SetActive(dark > 0f);
+
+            bool isFloor = layout.AreLinked(cell, cell + step);
+            side.GetChild(2).gameObject.SetActive(isFloor);
+            side.GetChild(3).gameObject.SetActive(!isFloor);
+        }
     }
 
     private IEnumerator RemoveRoundRoutine()
@@ -443,11 +485,11 @@ public class StagedDungeonGenerationManager : MonoBehaviour
         }
     }
 
-    private void HangLamp(Vector2Int cell, Vector2Int wall, Color colour, bool faulty, Transform parent, bool isDead = false)
+    private void HangLamp(Vector2Int cell, Vector2Int wall, Color colour, bool faulty, Transform parent)
     {
         Vector3 place = (CellToWorld(cell) + CellToWorld(cell + wall)) * 0.5f;
         Lamp lamp = Instantiate(_lampPrefab, place, Quaternion.LookRotation(new Vector3(wall.x, 0f, wall.y)), parent);
-        lamp.Setup(colour, faulty, isDead);
+        lamp.Setup(colour, faulty);
     }
 
     private static SpawnInstructionGuide CreateInstruction(Vector2Int cell, Vector2Int direction, int id)

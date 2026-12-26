@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using GameResources;
@@ -45,6 +46,8 @@ namespace GameModes
         public event Action<CharacterRoleProfile> UnitMenuRequested;
         /// <summary>Right click on a machine or decor.</summary>
         public event Action<BaseBuilding> BuildingMenuRequested;
+        /// <summary>Right click on an enemy while nobody is selected: the selected ones attack it at once.</summary>
+        public event Action<Health> EnemyMenuRequested;
 
         private CharacterProvider _lastClicked;
         private bool _tracking;
@@ -118,7 +121,7 @@ namespace GameModes
             if (Input.GetMouseButtonDown(1) && !overUi)
             {
                 Debug.Log($"[SquadOrder] Right click received at screen position {Input.mousePosition}. Selected: {_selectedUnits.Count}.", this);
-                if (OpenMenuAtPointer()) return;
+                if (OpenMenuAtPointer() || SendWorkerToPointer() || SendFightersToPointer()) return;
                 if (_selectedUnits.Count > 0) OrderAtPointer();
                 else Debug.LogWarning("[SquadOrder] Command ignored because no units are selected.", this);
             }
@@ -229,6 +232,8 @@ namespace GameModes
                 var place = hit.collider.GetComponentInParent<RoundPlace>();
                 if (place != null) place.Click();
 
+                if (hit.collider.GetComponentInParent<FragileWall>()) Tell(Loc.T("Хрупкая стена: её сломает воин или броневой, щёлкните правой"), 5f);
+
                 var enemy = hit.collider.GetComponentInParent<EnemyKind>();
                 if (enemy != null) Tell(Loc.F("{0}: {1}", Loc.T(enemy.Title), Loc.T(enemy.Habit)), 5f);
             }
@@ -320,7 +325,74 @@ namespace GameModes
             var provider = hit.collider.GetComponentInParent<CharacterProvider>();
             bool isUnit = provider != null && provider.CanBeControlled;
             if (isUnit) UnitMenuRequested?.Invoke(provider.GetComponent<CharacterRoleProfile>());
-            return building != null || isUnit;
+
+            var enemy = hit.collider.GetComponentInParent<EnemyKind>();
+            // One that has walked back into the fog is not seen.
+            bool isEnemy = enemy != null && _selectedUnits.Count == 0 && FogOfWar.Current.IsOpen(enemy.transform.position);
+            if (isEnemy) EnemyMenuRequested?.Invoke(enemy.GetComponent<Health>());
+            return building != null || isUnit || isEnemy;
+        }
+
+        // The player clicks a resource without looking for a worker first. Selected workers get the usual order.
+        private bool SendWorkerToPointer()
+        {
+            static bool Gathers(CharacterRoleProfile unit) => unit.CanAcceptTask(CharacterTaskType.GatherResources);
+
+            if (!CameraManager.Instance.PointerRaycast(out RaycastHit hit)) return false;
+            var node = hit.collider.GetComponentInParent<ResourceNode>();
+            if (!node || _selectedUnits.Any(unit => unit && unit.TryGetComponent(out CharacterRoleProfile profile) && Gathers(profile))) return false;
+
+            List<CharacterRoleProfile> workers = CharacterTaskManager.Instance.RegisteredCharacters.Where(unit => Gathers(unit) && unit.IsAiControlled).ToList();
+            int sent = workers.Count(unit => unit.GetComponent<SquadOrderRunner>().Node == node);
+            if (sent >= node.MaxWorkers) Refuse(Loc.F("Места заняты, рабочих здесь: {0}", sent));
+            else if (!SendNearest(workers.Where(unit => unit.GetComponent<SquadOrderRunner>().Node != node), node.transform.position, runner => runner.TryGather(node)))
+                Refuse(Loc.T(workers.Count == 0 ? "Свободных рабочих нет" : sent == workers.Count ? "Все рабочие уже здесь" : "Послать некого: дойти сюда никто не может"));
+            return true;
+        }
+
+        // The selected fighters go to a fragile wall all together, without them the nearest one of the tribe goes.
+        private bool SendFightersToPointer()
+        {
+            static bool Fights(CharacterRoleProfile unit) => TribeBehavior.IsFighter(unit.Role);
+
+            if (!CameraManager.Instance.PointerRaycast(out RaycastHit hit)) return false;
+            var wall = hit.collider.GetComponentInParent<FragileWall>();
+            if (!wall) return false;
+
+            List<CharacterRoleProfile> chosen = _selectedUnits.Where(unit => unit && unit.TryGetComponent(out CharacterRoleProfile profile) && Fights(profile)).Select(unit => unit.GetComponent<CharacterRoleProfile>()).ToList();
+            if (chosen.Count > 0)
+            {
+                ReportOrder(chosen.Count(unit => unit.GetComponent<SquadOrderRunner>().TryBreak(wall)), chosen.Count);
+                return true;
+            }
+
+            List<CharacterRoleProfile> fighters = CharacterTaskManager.Instance.RegisteredCharacters.Where(Fights).ToList();
+            if (!SendNearest(fighters, wall.transform.position, runner => runner.TryBreak(wall)))
+                Refuse(Loc.T(fighters.Count == 0 ? "Стену сломает только воин или броневой, а их нет" : "Послать некого: дойти сюда никто не может"));
+            else if (_selectedUnits.Count > 0) Tell(Loc.F("{0}. Стены ломают только воины и броневые", Feedback), 5f);
+            return true;
+        }
+
+        /// <summary>The nearest of these tribesmen gets the order, one without an order of the player first. The selection stays.</summary>
+        public bool SendNearest(IEnumerable<CharacterRoleProfile> units, Vector3 place, Func<SquadOrderRunner, bool> order)
+        {
+            foreach (CharacterRoleProfile unit in units.Where(unit => unit.IsAiControlled && unit.Character.CharacterHealth.CurrentHealth > 0f)
+                .OrderByDescending(unit => unit.GetComponent<SquadOrderRunner>().ActsItself).ThenBy(unit => (unit.transform.position - place).sqrMagnitude).ToList())
+            {
+                var runner = unit.GetComponent<SquadOrderRunner>();
+                if (!runner.CanReach(place) || !order(runner)) continue;
+                Tell(Loc.F("Послан: {0}", unit.DisplayName));
+                Sound.Play(SoundId.OrderAccepted);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Why an order is not carried out.</summary>
+        public void Refuse(string reason)
+        {
+            Tell(reason);
+            Sound.Play(SoundId.UiError);
         }
 
         /// <summary>The card of the unit in the squad window opens the same menu.</summary>
@@ -356,6 +428,7 @@ namespace GameModes
             if (!CameraManager.Instance.PointerRaycast(out var hit))
             {
                 Debug.LogWarning($"[SquadOrder] Pointer ray hit nothing at screen position {Input.mousePosition}.", this);
+                ReportOrder(0, _selectedUnits.Count); // the answer of a floor nobody can reach: a click must not tell where a hidden room is
                 return;
             }
 

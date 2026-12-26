@@ -41,6 +41,7 @@ public sealed class RoundPlace : MonoBehaviour
     };
 
     private readonly int[] _made = new int[Offers];
+    private bool _isFree;
 
     /// <summary>The player has clicked an altar or a shop.</summary>
     public static event Action<RoundPlace> Clicked;
@@ -48,8 +49,8 @@ public sealed class RoundPlace : MonoBehaviour
     public Kind Type => _kind;
     /// <summary>Three of the four gifts, empty in a shop.</summary>
     public IReadOnlyList<AltarGifts> Gifts { get; private set; } = Array.Empty<AltarGifts>();
-    /// <summary>Souls for one gift.</summary>
-    public int GiftPrice => 4 + RoundManager.Instance.Distance / 10;
+    /// <summary>Souls for one gift, 0 on an altar of a hidden room.</summary>
+    public int GiftPrice => _isFree ? 0 : 4 + RoundManager.Instance.Distance / 10;
     /// <summary>The altar has given its gift.</summary>
     public bool IsUsed { get; private set; }
     /// <summary>Three deals, one of them at least gives souls. Empty on an altar.</summary>
@@ -57,9 +58,10 @@ public sealed class RoundPlace : MonoBehaviour
 
     /// <summary>Chooses what is offered here, the caller has seeded Random.</summary>
     /// <param name="made">How many times every deal was made before loading.</param>
-    public void Setup(int distance, bool isUsed, Func<int, int> made)
+    public void Setup(int distance, bool isUsed, Func<int, int> made, bool isFree = false)
     {
         IsUsed = isUsed;
+        _isFree = isFree;
         if (_kind == Kind.Altar)
         {
             Gifts = new[] { AltarGifts.Fury, AltarGifts.ThickCardboard, AltarGifts.QuickFeet, AltarGifts.Bounty }.OrderBy(_ => Random.value).Take(Offers).ToList();
@@ -79,7 +81,7 @@ public sealed class RoundPlace : MonoBehaviour
     public bool TryTakeGift(AltarGifts gift)
     {
         if (IsUsed || !Gifts.Contains(gift) || (RoundManager.Instance.Gifts & gift) != 0
-            || !CollectedResourcesManager.Instance.TrySpendResource(ResourceType.Souls, GiftPrice)) return false;
+            || !_isFree && !CollectedResourcesManager.Instance.TrySpendResource(ResourceType.Souls, GiftPrice)) return false;
         IsUsed = true; // before the gift: it saves the round
         Sound.Play(SoundId.AltarGift, transform.position);
         RoundManager.Instance.AddGift(gift);

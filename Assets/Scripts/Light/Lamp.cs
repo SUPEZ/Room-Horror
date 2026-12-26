@@ -22,7 +22,6 @@ public class Lamp : MonoBehaviour
     private float _nextBlink;
     private int _blinksLeft;
     private bool _dark;
-    private bool _isDead;
 
     private void Awake()
     {
@@ -33,23 +32,17 @@ public class Lamp : MonoBehaviour
     // A lamp lights up when the fog leaves it, like any old tube: with a few blinks.
     private void OnEnable() => StartBlinking(Random.Range(2, 5));
 
-    /// <param name="isDead">Hangs there and never shines.</param>
-    public void Setup(Color colour, bool faulty, bool isDead = false)
+    public void Setup(Color colour, bool faulty)
     {
         _light.color = colour;
-        Color tube = Color.Lerp(Color.white, colour, 0.6f);
-        if (isDead) tube.a = BrokenTube;
-        _tube.color = tube;
+        _tube.color = Color.Lerp(Color.white, colour, 0.6f);
         _faulty = faulty;
-        _isDead = isDead;
-        _light.enabled = !isDead; // not a zero intensity: a dead lamp takes no place among the lights and the shadows
     }
 
     private void LateUpdate()
     {
         if (_onWall && Camera.main != null)
             _picture.SetActive(Vector3.Dot(Camera.main.transform.forward, transform.forward) > -0.35f);
-        if (_isDead) return;
 
         if (Time.time >= _nextBlink)
         {

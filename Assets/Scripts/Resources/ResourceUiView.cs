@@ -18,6 +18,7 @@ namespace GameResources
         [SerializeField] private Image _iconImage;
         [SerializeField] private TMP_Text _displayNameText;
         [SerializeField] private TMP_Text _amountText;
+        [SerializeField, Tooltip("From 100 000 on the amount is written in thousands")] private bool _shortAmount;
 
         [Header("Display Name Size")]
         [SerializeField] private bool _autoResizeDisplayNameWidth = true;
@@ -100,7 +101,7 @@ namespace GameResources
             _fallbackAmount = amount;
             if (_amountText != null)
             {
-                _amountText.text = amount.ToString();
+                _amountText.text = _shortAmount && amount > 99999 ? Loc.F("{0}к", amount / 1000) : amount.ToString();
             }
         }
 
@@ -126,6 +127,8 @@ namespace GameResources
                 _displayNameText.text = Loc.T(displayName);
                 ResizeDisplayNameWidth();
             }
+
+            if (_shortAmount) SetAmount(_fallbackAmount); // the letter of the thousands follows the language
         }
 
         private string GetDisplayName()

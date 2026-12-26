@@ -62,7 +62,7 @@ public class CharacterGatherer : MonoBehaviour
 
     private void Awake()
     {
-        _cargoPicture = transform.Find("Visual/Cargo");
+        _cargoPicture = transform.Find("Visual/GraphicPivot/Cargo");
         RefreshCachedComponents();
         _activePath = new NavMeshPath();
     }

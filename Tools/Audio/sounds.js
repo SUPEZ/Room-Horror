@@ -157,6 +157,48 @@ function thud(v) {
   return cut(s, 76, 1800);
 }
 
+/** Concrete: a dull blow without a note, then grains fall. */
+function stone(v) {
+  const s = sound(.4, 1);
+  noise(s, { length: .03, frame: .003, clock: t => v * (3200 - 60000 * t), level: fall(.04), gain: .5 });
+  voice(s, { length: .2, wave: 'triangle', frame: .006, pitch: t => v * (92 + 130 * Math.exp(-t / .014)), level: fall(.2 / v), gain: 1 });
+  noise(s, { length: .14, frame: .01, clock: () => 700 * v, level: fall(.14 / v), gain: .3 });
+  for (let i = 0; i < 5; i++) noise(s, { at: .1 + .045 * (i + rnd()), length: .006, frame: .002, clock: () => 2600 + 1500 * rnd(), level: fall(.01), gain: .16 - .02 * i });
+  return cut(s, 80, 2200);
+}
+
+/** Two boxes push each other: muffled thumps close together and paper that rubs. It hurts nobody, so it has no edge. */
+function scuffle(v) {
+  const s = sound(.4, 1);
+  for (const [at, high, gain] of [[0, 1, 1], [.085, .86, .7], [.2, 1.12, .85]]) {
+    voice(s, { at, length: .12, wave: 'triangle', frame: .006, pitch: t => v * high * (108 + 90 * Math.exp(-t / .014)), level: fall(.13), gain });
+    noise(s, { at: at + .01, length: .07, frame: .006, clock: t => v * (1500 + 9000 * t), level: fall(.1), gain: .2 * gain });
+  }
+  return cut(s, 80, 1600);
+}
+
+/** The dungeon master mumbles behind his glass. Syllables [pitch, seconds, harmonic that stands out]: no words, so it fits every line. */
+function mumble(syllables) {
+  const s = sound(1.2, 1);
+  let at = 0;
+  for (const [pitch, length, open] of syllables) {
+    const bend = t => pitch * (1 + .12 * Math.sin(Math.PI * t / length)), mouth = t => Math.min(1, .6 + t / .012, (length - t) / .02);
+    voice(s, { at, length, wave: 'eighth', frame: .01, pitch: bend, level: mouth, gain: .5 });
+    voice(s, { at, length, wave: 'square', frame: .01, pitch: t => open * bend(t), level: t => .6 * mouth(t), gain: .2 });
+    at += length + .015;
+  }
+  return cut(s, 240, 1100, 2);
+}
+
+/** Far noise and nothing else. Two registers with different clocks on each side: their pattern does not come back in a loop. */
+function farNoise(low, high, swell) {
+  const s = sound(16, 2, true);
+  for (const pan of [.08, .92]) for (const clock of [5600, 7300]) noise(s, { length: 16, frame: 1, clock: () => clock, level: () => 1, gain: .3, pan });
+  cut(s, low, high, 2); // no edge in the highs: it is far
+  s.dry = s.dry.map((x, c) => x.map((v, i) => v * (1 + swell * (.7 * Math.sin(TAU * (i / s.n + .3 * c)) + .3 * Math.sin(TAU * (3 * i / s.n + .4 * c)))))); // whole turns in a loop
+  return s;
+}
+
 /** Notes [start, name, length] of a program that has one voice: a quieter echo answers on the other side, a triangle goes an octave lower. */
 function phrase(seconds, notes, { wave = 'quarter', echo = .15, wet = .35, low60 = 1 } = {}) {
   const s = sound(seconds), all = (late, gain, pan, octave, wave) => {
@@ -384,36 +426,9 @@ const RECIPES = {
     return cut(s, 300, 7000);
   }],
 
-  // A computer at night: the fan, the transformer, now and then the disk. Every tone makes whole turns in a loop.
-  AmbientBase: ['loop', () => {
-    const s = sound(16, 2, true), always = () => 1, whirr = shift => t => .8 + .2 * Math.sin(TAU * (t / 8 + shift));
-    noise(s, { length: 16, frame: .125, clock: () => 6000, level: whirr(0), gain: .22, pan: .12 });
-    noise(s, { length: 16, frame: .125, clock: () => 6000, level: whirr(.4), gain: .22, pan: .88 });
-    cut(s, 230, 800);
-    voice(s, { length: 16, wave: 'eighth', frame: 1, pitch: () => 100, level: always, gain: .05, pan: .5 });
-    voice(s, { length: 16, wave: 'triangle', frame: 1, pitch: () => 300, level: always, gain: .06, pan: .35 });
-    voice(s, { length: 16, wave: 'triangle', frame: 1, pitch: () => 300.25, level: always, gain: .06, pan: .65 });
-    for (let at = 1.3; at < 15; at += 2.4 + 2.6 * rnd()) {
-      let next = at; const pan = .3 + .4 * rnd();
-      for (let n = 2 + Math.floor(rnd() * 5); n > 0; n--, next += .03 + .05 * rnd()) seek(s, next, pan, .2 + .15 * rnd(), 0);
-    }
-    return cut(s, 85, 1900);
-  }],
-
-  // The same machine deep below, lower and darker. Behind the walls a relay clicks, a modem answers.
-  AmbientDungeon: ['loop', () => {
-    const s = sound(16, 2, true), far = sound(21), always = () => 1, breath = shift => t => .75 + .25 * Math.sin(TAU * (t / 8 + shift));
-    noise(s, { length: 16, frame: .125, clock: () => 3000, level: breath(0), gain: .3, pan: .12 });
-    noise(s, { length: 16, frame: .125, clock: () => 3000, level: breath(.4), gain: .3, pan: .88 });
-    cut(s, 230, 460);
-    voice(s, { length: 16, wave: 'eighth', frame: 1, pitch: () => 87.5, level: always, gain: .06 });
-    voice(s, { length: 16, wave: 'triangle', frame: 1, pitch: () => 262.5, level: always, gain: .08, pan: .35 });
-    voice(s, { length: 16, wave: 'triangle', frame: 1, pitch: () => 262.75, level: always, gain: .08, pan: .65 });
-    for (const [at, pan] of [[2.2, .2], [2.34, .2], [9.1, .8], [9.2, .8], [9.52, .8]]) seek(far, at, pan, .25, 1);
-    for (const [at, notes, pan] of [[5.6, ['E5', 'C5', 'E5', 'B4'], .75], [12.8, ['A4', 'E4', 'A4', 'C5', 'A4'], .25]]) voice(far, { at, length: notes.length * .05, wave: 'quarter', frame: .05, pitch: t => hz(notes[Math.min(notes.length - 1, Math.floor(t / .05 + .001))]), level: () => 1, gain: .05, pan, hall: 1 });
-    hall(far, { wet: 1, low60: 3.4 }).dry.forEach((x, c) => x.forEach((v, i) => { s.dry[c][i % s.n] += v; }));
-    return cut(s, 78, 1500);
-  }],
+  // Air in long pipes somewhere far away, deeper and darker in the dungeon.
+  AmbientBase: ['loop', () => farNoise(210, 640, .16)],
+  AmbientDungeon: ['loop', () => farNoise(190, 480, .26)],
 
   EnemyShot1: ['hit', () => spit(1)],
   EnemyShot2: ['hit', () => spit(.88)],
@@ -482,7 +497,55 @@ const RECIPES = {
     for (const [at, note, length, pan] of [[.17, 'B5', .05, .45], [.22, 'E6', .4, .55], [.34, 'E6', .2, .85]]) voice(s, { at, length, wave: 'quarter', pitch: () => hz(note), level: fall(length * 1.1), gain: at > .3 ? .12 : .45, pan, hall: .2 });
     voice(s, { at: .17, length: .25, wave: 'triangle', pitch: () => hz('E5'), level: fall(.28), gain: .3, hall: .2 });
     return cut(hall(s, { wet: .25, low60: .6, size: .4, predelay: .006 }), 200, 1900, 2);
-  }]
+  }],
+
+  MasterTalk1: ['talk', () => mumble([[112, .1, 4], [128, .07, 5], [104, .12, 3], [120, .07, 5], [92, .17, 3]])],
+  MasterTalk2: ['talk', () => mumble([[98, .15, 3], [116, .08, 5], [122, .08, 4], [100, .2, 3]])],
+  MasterTalk3: ['talk', () => mumble([[120, .07, 5], [120, .07, 4], [108, .1, 4], [130, .09, 5], [114, .08, 3], [96, .19, 4]])],
+
+  // Tape is pulled off the roll and torn, the box is whole again.
+  TapeSaved: ['signal', () => {
+    const s = sound(1.3), teeth = (low, high) => t => Math.floor(t / .012 + .001) % 2 ? low : high;
+    noise(s, { length: .3, frame: .012, clock: t => 1800 + 5200 * t, level: teeth(.35, .9), gain: .16, pan: .4, hall: .1 });
+    voice(s, { length: .3, wave: 'eighth', frame: .012, pitch: t => 300 + 900 * t, level: teeth(.2, .7), gain: .16, pan: .6, hall: .1 });
+    noise(s, { at: .3, length: .012, frame: .002, clock: () => 7000, level: fall(.016), gain: .3, hall: .2 });
+    for (const [at, note, length] of [[.36, 'C5', .08], [.44, 'G5', .5]]) for (const [late, gain, pan] of [[0, .45, .45], [.14, .12, .85]])
+      voice(s, { at: at + late, length, wave: 'quarter', pitch: () => hz(note), level: fall(length * 1.1), gain, pan, hall: .2 });
+    voice(s, { at: .36, length: .3, wave: 'triangle', pitch: () => hz('C4'), level: fall(.35), gain: .4, hall: .2 });
+    return cut(hall(s, { wet: .3, low60: .9, size: .45, predelay: .008 }), 150, 1900, 2);
+  }],
+
+  // Grains run down a wall, two notes ask what is behind it.
+  WallFound: ['signal', () => {
+    const s = sound(1.45);
+    for (let i = 0; i < 7; i++) noise(s, { at: .012 * i + .02 * rnd(), length: .008, frame: .002, clock: () => 2400 + 1800 * rnd(), level: fall(.012), gain: .22 - .02 * i, pan: .3 + .4 * rnd(), hall: .2 });
+    for (const [late, gain, pan] of [[0, .5, .42], [.16, .14, .85], [.32, .05, .15]]) {
+      voice(s, { at: late, length: .12, wave: 'quarter', pitch: () => hz('E4'), level: fall(.2), gain, pan, hall: .25 });
+      voice(s, { at: .14 + late, length: .5, wave: 'quarter', pitch: () => hz('Bb4'), level: fall(.55), gain, pan, hall: .25 });
+    }
+    voice(s, { at: .14, length: .5, wave: 'triangle', pitch: () => hz('Bb4') / 2, level: fall(.55), gain: .35, hall: .25 });
+    return cut(hall(s, { wet: .4, low60: 1.2, size: .55, predelay: .01 }), 150, 1900, 2);
+  }],
+
+  WallHit1: ['hit', () => stone(1)],
+  WallHit2: ['hit', () => stone(.9)],
+  WallHit3: ['hit', () => stone(1.12)],
+
+  // The wall gives way: a crack, slabs fall one after another, grains run down.
+  WallBroken: ['blast', () => {
+    const s = sound(1.9, 1);
+    noise(s, { length: .04, frame: .003, clock: t => 5000 - 70000 * t, level: fall(.05), gain: .5 });
+    for (const [at, v, gain] of [[0, 1, 1], [.16, .86, .7], [.29, 1.1, .55], [.47, .8, .6]]) {
+      voice(s, { at, length: .4, wave: 'triangle', frame: .008, pitch: t => v * (94 + 140 * Math.exp(-t / .03)), level: fall(.4), gain, hall: .4 });
+      noise(s, { at, length: .2, frame: .01, clock: () => 900 * v, level: fall(.2), gain: gain * .3, hall: .3 });
+    }
+    for (let i = 0; i < 16; i++) noise(s, { at: .25 + .9 * rnd(), length: .006, frame: .002, clock: () => 2200 + 2200 * rnd(), level: fall(.012), gain: .14 - .006 * i, hall: .2 });
+    return cut(hall(s, { wet: .35, low60: 1.1, size: .6, predelay: .01 }), 78, 2200);
+  }],
+
+  Scuffle1: ['hit', () => scuffle(1)],
+  Scuffle2: ['hit', () => scuffle(.9)],
+  Scuffle3: ['hit', () => scuffle(1.13)]
 };
 
 // ===== Files =====
@@ -541,6 +604,7 @@ const GROUPS = {
   loop: { length: [10, 20], channels: 2, own: m => m.middle >= 60 || 'less than 60 % in 250-2000 Hz' },
   // Sounds of the level that are longer than a hit: mono, their row has a range.
   fuse: { length: [.88, .91], channels: 1, own: m => m.middle >= 60 || 'less than 60 % in 250-2000 Hz' },
+  talk: { length: [.4, 1.2], channels: 1, own: m => m.middle >= 60 || 'less than 60 % in 250-2000 Hz' },
   blast: { length: [.8, 2], channels: 1, own: m => m.low >= 50 || 'less than half in 80-250 Hz' }
 };
 function mistakes(group, m) {

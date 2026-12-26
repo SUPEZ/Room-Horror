@@ -19,7 +19,8 @@ public sealed class RealtimeMinimapController : MonoBehaviour
         Player,
         Resource,
         DungeonMaster,
-        Enemy
+        Enemy,
+        Wall
     }
 
     private sealed class MarkerView
@@ -58,6 +59,7 @@ public sealed class RealtimeMinimapController : MonoBehaviour
     [SerializeField] private Color _resourceColor = new Color(1f, 0.78f, 0.15f, 1f);
     [SerializeField] private Color _dungeonMasterColor = Color.white;
     [SerializeField] private Color _enemyColor = new Color(1f, 0.2f, 0.25f, 1f);
+    [SerializeField, Tooltip("A fragile wall that is found and not broken yet")] private Color _wallColor = new Color(1f, 0.5f, 0.1f, 1f);
 
     private readonly Dictionary<Transform, MarkerView> _markers = new Dictionary<Transform, MarkerView>();
     private readonly HashSet<Transform> _discoveredTargets = new HashSet<Transform>();
@@ -378,6 +380,14 @@ public sealed class RealtimeMinimapController : MonoBehaviour
             }
         }
 
+        foreach (FragileWall wall in FragileWall.Found)
+        {
+            if (!wall.IsBroken)
+            {
+                RegisterMarker(wall.transform, MarkerKind.Wall);
+            }
+        }
+
         if (_showResources)
         {
             ResourceNode[] resources = FindObjectsByType<ResourceNode>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
@@ -475,6 +485,8 @@ public sealed class RealtimeMinimapController : MonoBehaviour
                 return _dungeonMasterColor;
             case MarkerKind.Enemy:
                 return _enemyColor;
+            case MarkerKind.Wall:
+                return _wallColor;
             default:
                 return _characterColor;
         }

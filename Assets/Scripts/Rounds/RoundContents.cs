@@ -4,10 +4,11 @@ using System.Collections.Generic;
 using System.Linq;
 using GameResources;
 using UnityEngine;
+using UnityEngine.Serialization;
 using Random = UnityEngine.Random;
 
 /// <summary>
-/// Fills a round: resources, blueprints, maps, captives and the camp in the rooms, caches, altars and shops in the dead ends.
+/// Fills a round: resources, blueprints, tape, captives and the camp in the rooms, caches, altars and shops in the dead ends.
 /// Everything sleeps in the fog with the lamps. Knows the kinds of enemies too.
 /// </summary>
 [RequireComponent(typeof(StagedDungeonGenerationManager), typeof(FogOfWar))]
@@ -15,10 +16,12 @@ using Random = UnityEngine.Random;
 public class RoundContents : MonoBehaviour
 {
     private const int DeadEndSeed = 5000; // far from the seeds of the rooms and of the enemies
+    private const int HiddenSeed = 9000;
+    private const int MostHiddenFinds = 4; // numbers one hidden room takes in SaveSlot.StoredRound.Taken
 
     [SerializeField, Tooltip("One prefab for every resource that lies in rounds")] private ResourceNode[] _nodes;
     [SerializeField] private RoundFind _blueprint;
-    [SerializeField] private RoundFind _map;
+    [SerializeField, FormerlySerializedAs("_map")] private RoundFind _tape;
     [SerializeField] private RoundFind _captive;
     [SerializeField, Tooltip("Stands in the room of the upgrade «Привал»")] private RoundCamp _camp;
 
@@ -27,6 +30,9 @@ public class RoundContents : MonoBehaviour
     [SerializeField] private RoundPlace _altar;
     [SerializeField] private RoundPlace _shop;
 
+    [Header("Hidden rooms")]
+    [SerializeField] private FragileWall _fragileWall;
+
     [Header("Enemies")]
     [SerializeField, Tooltip("All kinds, the plain crate first")] private EnemyKind[] _enemies = Array.Empty<EnemyKind>();
 
@@ -34,6 +40,7 @@ public class RoundContents : MonoBehaviour
     private FogOfWar _fog;
     private readonly List<ResourceNode> _placed = new List<ResourceNode>();
     private readonly Dictionary<int, RoundFind> _finds = new Dictionary<int, RoundFind>(); // by the index of the room or of the dead end, null when it was taken before loading
+    private readonly Dictionary<int, (RoundFind.Kind kind, Vector2Int cell)> _spots = new Dictionary<int, (RoundFind.Kind, Vector2Int)>(); // of all finds, the taken ones too
     private readonly Dictionary<int, RoundPlace> _places = new Dictionary<int, RoundPlace>(); // altars and shops, the dead ends are counted after the rooms
 
     /// <summary>Rooms and dead ends whose find the tribe has got, and used altars.</summary>
@@ -44,6 +51,15 @@ public class RoundContents : MonoBehaviour
         .SelectMany(deal => Enumerable.Repeat(place.Key * RoundPlace.Offers + deal, place.Value.MadeOf(deal)))).ToList();
     /// <summary>What is left in every node, in the order of placing.</summary>
     public List<int> Left => _placed.Select(node => node.CurrentAmount).ToList();
+
+    // For the journal of the round, read only.
+    public IReadOnlyDictionary<int, RoundFind> Finds => _finds;
+    public (RoundFind.Kind kind, Vector2Int cell) SpotOf(int number) => _spots[number];
+    public IReadOnlyDictionary<int, RoundPlace> Places => _places;
+    public IReadOnlyList<ResourceNode> Nodes => _placed;
+
+    public Sprite PictureOf(RoundFind.Kind kind) => (kind == RoundFind.Kind.Blueprint ? _blueprint : kind == RoundFind.Kind.Tape ? _tape
+        : kind == RoundFind.Kind.Captive ? _captive : _cache).GetComponentInChildren<SpriteRenderer>(true).sprite;
 
     /// <summary>Kinds of enemies a round of this distance can have.</summary>
     public IEnumerable<EnemyKind> KindsAt(int distance) => _enemies.Where(kind => kind.FromDistance <= distance);
@@ -69,6 +85,7 @@ public class RoundContents : MonoBehaviour
     {
         _placed.Clear();
         _finds.Clear();
+        _spots.Clear();
         _places.Clear();
         foreach (Lamp lamp in _generator.RoundRoot.GetComponentsInChildren<Lamp>())
             _fog.Hide(lamp.gameObject, _fog.CellOf(lamp.transform.position - lamp.transform.forward)); // the forward axis points into the wall
@@ -79,9 +96,16 @@ public class RoundContents : MonoBehaviour
             RoundLayout.Room room = rooms[i];
             int index = i;
             Random.InitState(_generator.Seed + i); // every room on its own: something taken must not change the others
+            if (room.Kind == RoundLayout.RoomKind.Hangar)
+            {
+                for (int n = 0; n < room.Stock.Count - 1; n++) PutNode(_generator.Layout.ResourceAt(room.Stock[n], new System.Random(_generator.Seed + i * 10 + n)), room.Stock[n], stored.Left);
+                PutCache(i, room.Stock[room.Stock.Count - 1], _generator.Seed + i, stored);
+                yield return null;
+                continue;
+            }
             if (stored.Taken.Contains(i))
             {
-                _finds.Add(i, null);
+                Skip(i, room.Kind == RoundLayout.RoomKind.Blueprint ? RoundFind.Kind.Blueprint : room.Kind == RoundLayout.RoomKind.Tape ? RoundFind.Kind.Tape : RoundFind.Kind.Captive, room.Center);
                 continue;
             }
 
@@ -91,18 +115,18 @@ public class RoundContents : MonoBehaviour
                     PutNode(room.Resource, room.Center, stored.Left);
                     break;
                 case RoundLayout.RoomKind.Storage:
-                    foreach (Vector2Int cell in room.AllCells.Where(cell => (cell - room.Door).sqrMagnitude > 1).OrderBy(_ => Random.value).Take(Random.Range(3, 5)))
+                    foreach (Vector2Int cell in room.AllCells.Where(cell => (cell - room.Door).sqrMagnitude > 1 && !_generator.Layout.Pits.Contains(cell)).OrderBy(_ => Random.value).Take(Random.Range(3, 5)))
                         PutNode(room.Resource, cell, stored.Left);
                     break;
                 case RoundLayout.RoomKind.Blueprint:
                     if (DungeonMaster.Current.NextUnknown is MachineType machine) Put(_blueprint, i, room.Center).Machine = machine;
                     break;
-                case RoundLayout.RoomKind.Map:
-                    Put(_map, i, room.Center);
+                case RoundLayout.RoomKind.Tape:
+                    Put(_tape, i, room.Center);
                     break;
                 case RoundLayout.RoomKind.Captive:
                     RoundFind captive = Put(_captive, i, room.Center);
-                    captive.Role = (CharacterRoleType)Random.Range((int)CharacterRoleType.Warrior, (int)CharacterRoleType.Scientist + 1);
+                    captive.Role = RandomRole();
                     captive.IsGuarded = () => isGuarded(index);
                     break;
                 case RoundLayout.RoomKind.Camp:
@@ -123,14 +147,57 @@ public class RoundContents : MonoBehaviour
             else if (dice < 65) PutPlace(_shop, rooms.Count + i, deadEnds[i], stored);
             yield return null;
         }
+
+        // After everything else: the numbers of the others do not depend on the hidden rooms.
+        int hidden = 0;
+        for (int i = 0; i < rooms.Count; i++)
+        {
+            if (rooms[i].Kind != RoundLayout.RoomKind.Hidden) continue;
+            FillHidden(rooms[i], i, rooms.Count + deadEnds.Count + hidden++ * MostHiddenFinds, stored);
+            yield return null;
+        }
+    }
+
+    private static CharacterRoleType RandomRole() => (CharacterRoleType)Random.Range((int)CharacterRoleType.Warrior, (int)CharacterRoleType.Scientist + 1);
+
+    /// <summary>A hoard, an altar that takes nothing, or a storage nobody guards, and the fragile wall in front of it.</summary>
+    /// <param name="number">The first of its numbers in the list of taken finds.</param>
+    private void FillHidden(RoundLayout.Room room, int index, int number, SaveSlot.StoredRound stored)
+    {
+        var outward = new Vector3(room.Outward.x, 0f, room.Outward.y);
+        Vector3 edge = (_generator.CellToWorld(room.Door) + _generator.CellToWorld(room.Door + room.Outward)) * 0.5f;
+        Instantiate(_fragileWall, edge + outward * FragileWall.StandOff, Quaternion.LookRotation(-outward), _generator.RoundRoot)
+            .Setup(_generator.Layout, index, stored.FoundWalls.Contains(index), stored.BrokenWalls.Contains(index));
+
+        int seed = _generator.Seed + HiddenSeed + index;
+        Random.InitState(seed);
+        int dice = Random.Range(0, 100);
+        // The cell behind the entrance comes first: only a find lies there, the obstacle of a node or of an altar would close the room.
+        List<Vector2Int> cells = room.AllCells.Where(cell => cell != room.Door).OrderBy(cell => cell == room.Door - room.Outward ? -1f : Random.value).ToList();
+        if (dice < 45)
+        {
+            int caches = Random.Range(2, 4);
+            for (int i = 0; i < caches; i++) PutCache(number + i, cells[i], seed + i, stored, 2f);
+        }
+        else if (dice < 70) PutPlace(_altar, number, cells[cells.Count - 1], stored, true);
+        else
+        {
+            int nodes = Random.Range(2, 4);
+            for (int i = 1; i <= nodes; i++) PutNode(_generator.Layout.ResourceAt(cells[i], new System.Random(seed + i)), cells[i], stored.Left);
+            bool isCaptive = Random.value < 0.5f;
+            CharacterRoleType role = RandomRole();
+            if (stored.Taken.Contains(number)) Skip(number, isCaptive ? RoundFind.Kind.Captive : RoundFind.Kind.Tape, cells[0]);
+            else if (isCaptive) Put(_captive, number, cells[0]).Role = role;
+            else Put(_tape, number, cells[0]);
+        }
     }
 
     /// <summary>One kind of resource: the longer the round and the farther the dead end, the more of it.</summary>
-    private void PutCache(int index, Vector2Int cell, int seed, SaveSlot.StoredRound stored)
+    private void PutCache(int index, Vector2Int cell, int seed, SaveSlot.StoredRound stored, float richness = 1f)
     {
         if (stored.Taken.Contains(index))
         {
-            _finds.Add(index, null);
+            Skip(index, RoundFind.Kind.Cache, cell);
             return;
         }
 
@@ -142,14 +209,14 @@ public class RoundContents : MonoBehaviour
             ResourceType.Circuits => new Price(0, 0, 7),
             _ => new Price(40)
         };
-        Put(_cache, index, cell).Loot = loot * ((1f + distance / 100f) * Mathf.Lerp(0.75f, 1.25f, layout.DepthOf(cell) / distance));
+        Put(_cache, index, cell).Loot = loot * (richness * (1f + distance / 100f) * Mathf.Lerp(0.75f, 1.25f, layout.DepthOf(cell) / distance));
     }
 
     /// <summary>A used altar stands there too.</summary>
-    private void PutPlace(RoundPlace prefab, int index, Vector2Int cell, SaveSlot.StoredRound stored)
+    private void PutPlace(RoundPlace prefab, int index, Vector2Int cell, SaveSlot.StoredRound stored, bool isFree = false)
     {
         RoundPlace place = Instantiate(prefab, _generator.CellToWorld(cell), Quaternion.identity, _generator.RoundRoot);
-        place.Setup(_generator.DistanceToBoss, stored.Taken.Contains(index), deal => stored.Deals.Count(made => made == index * RoundPlace.Offers + deal));
+        place.Setup(_generator.DistanceToBoss, stored.Taken.Contains(index), deal => stored.Deals.Count(made => made == index * RoundPlace.Offers + deal), isFree);
         _places.Add(index, place);
         _fog.Hide(place.gameObject, cell);
     }
@@ -169,7 +236,15 @@ public class RoundContents : MonoBehaviour
     {
         RoundFind find = Instantiate(prefab, _generator.CellToWorld(cell), Quaternion.identity, _generator.RoundRoot);
         _finds.Add(index, find);
+        _spots.Add(index, (prefab.Type, cell));
         _fog.Hide(find.gameObject, cell);
         return find;
+    }
+
+    /// <summary>The tribe has got it before loading.</summary>
+    private void Skip(int index, RoundFind.Kind kind, Vector2Int cell)
+    {
+        _finds.Add(index, null);
+        _spots.Add(index, (kind, cell));
     }
 }

@@ -2,7 +2,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>One group of the tab «Поведение»: who they are, what they do by themselves.</summary>
+/// <summary>One group in the window «Поведение»: who they are, what they do by themselves.</summary>
 [AddComponentMenu("Room Horror/UI/Group Row")]
 public sealed class GroupRow : MonoBehaviour
 {

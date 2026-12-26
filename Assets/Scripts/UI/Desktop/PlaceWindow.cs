@@ -58,6 +58,7 @@ public sealed class PlaceWindow : MonoBehaviour
         int souls = CollectedResourcesManager.Instance.GetAmount(ResourceType.Souls);
         _status.text = Place.Type == RoundPlace.Kind.Shop ? Loc.F("Каждый обмен — до {0} раз. Душ: {1}", RoundPlace.DealLimit, souls)
             : Place.IsUsed ? Loc.F("Алтарь уже отдал свой дар. Душ: {0}", souls)
+            : Place.GiftPrice == 0 ? Loc.T("Этот алтарь отдаёт один дар бесплатно")
             : Loc.F("Можно взять только один дар. Душ: {0}", souls);
     }
 

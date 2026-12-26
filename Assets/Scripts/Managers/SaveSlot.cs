@@ -56,6 +56,8 @@ public sealed class SaveSlot
         public RoundConditions Conditions;
         /// <summary>Gifts of the altars, they work until the end of the round.</summary>
         public AltarGifts Gifts;
+        /// <summary>Rolls of tape that have not saved anybody yet.</summary>
+        public int Tapes;
         /// <summary>Only in slots from the time before the perks, Read turns it into RoundPerks.Blueprint.</summary>
         public bool WithBlueprint;
         /// <summary>Print of the plan. Another one means that the generator has changed and the numbers below fit nothing.</summary>
@@ -66,10 +68,13 @@ public sealed class SaveSlot
         public List<Vector2Int> Open = new List<Vector2Int>();
         /// <summary>Dead enemies by the order of spawning.</summary>
         public List<int> Killed = new List<int>();
-        /// <summary>Rooms whose blueprint, map or captive was taken. The dead ends are counted after the rooms: a taken cache, a used altar.</summary>
+        /// <summary>Rooms whose blueprint, tape or captive was taken. The dead ends are counted after the rooms: a taken cache, a used altar.</summary>
         public List<int> Taken = new List<int>();
         /// <summary>Every use of a deal in the shops: the number of the dead end * RoundPlace.Offers + the number of the deal.</summary>
         public List<int> Deals = new List<int>();
+        /// <summary>Hidden rooms whose fragile wall a scientist has found, and those whose wall is broken, by the index of the room.</summary>
+        public List<int> FoundWalls = new List<int>();
+        public List<int> BrokenWalls = new List<int>();
         /// <summary>What is left in every resource node, in the order of placing.</summary>
         public List<int> Left = new List<int>();
         /// <summary>Places, health and cargo of the tribe in the order of Squad.</summary>
@@ -250,6 +255,9 @@ public sealed class SaveSlot
         {
             SaveSlot slot = JsonUtility.FromJson<SaveSlot>(File.ReadAllText(path)) ?? throw new ArgumentException("the file is empty");
             if (slot.Round.WithBlueprint) slot.Round.Perks |= RoundPerks.Blueprint;
+            const RoundConditions known = RoundConditions.Crowd | RoundConditions.AngryBoss | RoundConditions.TwoBosses;
+            slot.Round.Conditions &= known; // an older slot can have the condition without lamps: the boss would still pay souls for it
+            slot.NextRound.Conditions &= known;
             foreach (TribeGroup group in slot.Groups)
             {
                 TribeWork[] choices = TribeBehavior.ChoicesOf(group.Role);

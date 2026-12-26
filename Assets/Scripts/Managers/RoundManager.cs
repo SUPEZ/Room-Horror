@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using GameModes;
 using GameResources;
 using MoreMountains.Tools;
 using MoreMountains.TopDownEngine;
@@ -21,6 +22,7 @@ public class RoundManager : MMSingleton<RoundManager>
     private const float SoonDelay = 1f;
     private const float ReturnCallInterval = 1f;
     private const float FillingTime = 0.01f; // of one frame
+    private const float TapedTime = 0.2f; // several enemies strike at once: the other blows of that moment must not take the next roll
 
     public enum RoundState
     {
@@ -43,6 +45,7 @@ public class RoundManager : MMSingleton<RoundManager>
     // The slot this scene was restored from. Null until the saved tribe has appeared: an empty scene must not replace it.
     private SaveSlot _slot;
     private readonly List<Health> _enemies = new List<Health>(); // in the order of spawning, null when it was dead before loading
+    private readonly List<Health> _bosses = new List<Health>(); // without those killed before loading
     private readonly HashSet<CharacterRoleProfile> _watched = new HashSet<CharacterRoleProfile>();
     private int _openRooms;
     private float _nextSave;
@@ -58,13 +61,18 @@ public class RoundManager : MMSingleton<RoundManager>
     public Bounds Base { get; private set; }
     /// <summary>Distance of the current round in cells.</summary>
     public int Distance { get; private set; }
-    /// <summary>Null without a round and in a loaded round whose boss is already dead.</summary>
-    public Health Boss { get; private set; }
+    /// <summary>The living one, with two of them the first. After the victory one of the dead. Null without a round and in a loaded round whose boss is already dead.</summary>
+    public Health Boss => Bosses.FirstOrDefault() ?? _bosses.LastOrDefault();
+    /// <summary>Living ones: two with the condition «Два босса».</summary>
+    public IEnumerable<Health> Bosses => _bosses.Where(boss => boss && boss.CurrentHealth > 0f);
+    /// <summary>All of them.</summary>
     public bool BossIsDead { get; private set; }
     /// <summary>What the player has made harder in the current round.</summary>
     public RoundConditions Conditions { get; private set; }
     /// <summary>What the altars of the current round have given.</summary>
     public AltarGifts Gifts { get; private set; }
+    /// <summary>Rolls of tape the tribe has found in the current round, each saves one tribesman from a deadly blow.</summary>
+    public int Tapes { get; private set; }
     /// <summary>Living enemies of the round, the boss too. Those asleep in the fog are not active.</summary>
     public IEnumerable<Health> Enemies => _enemies.Where(enemy => enemy && enemy.CurrentHealth > 0);
     public int EnemiesLeft => Enemies.Count();
@@ -101,8 +109,8 @@ public class RoundManager : MMSingleton<RoundManager>
     public Price Reward => BossReward(Distance, _generator.Perks, Conditions) * FactorOf(AltarGifts.Bounty);
 
     /// <summary>Percent these conditions add to the reward for the boss.</summary>
-    public static int RewardOf(RoundConditions conditions) => ((conditions & RoundConditions.Dark) != 0 ? 30 : 0)
-        + ((conditions & RoundConditions.Crowd) != 0 ? 60 : 0) + ((conditions & RoundConditions.AngryBoss) != 0 ? 40 : 0);
+    public static int RewardOf(RoundConditions conditions) => ((conditions & RoundConditions.Crowd) != 0 ? 60 : 0)
+        + ((conditions & RoundConditions.AngryBoss) != 0 ? 40 : 0) + ((conditions & RoundConditions.TwoBosses) != 0 ? 100 : 0);
 
     /// <summary>Souls of the boss: its own one and what the conditions add.</summary>
     public static int BossSouls(int distance, RoundConditions conditions)
@@ -137,6 +145,9 @@ public class RoundManager : MMSingleton<RoundManager>
         SaveProgress();
     }
 
+    /// <summary>The find saves the round itself.</summary>
+    public void AddTape() => Tapes++;
+
     /// <summary>The boss calls for help. A loaded round has no helpers: its boss is whole again and calls the next ones.</summary>
     public void CallHelpers(EnemyKind kind, int count)
     {
@@ -165,21 +176,22 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         if (State != RoundState.AtBase || Tribe.Count == 0) return false;
 
-        Prepare(distance, exit, KnowsConditions ? conditions : RoundConditions.None, AltarGifts.None);
+        Prepare(distance, exit, KnowsConditions ? conditions : RoundConditions.None, AltarGifts.None, 0);
         Choice = new SaveSlot.RoundChoice { Distance = distance, Exit = exit, Conditions = conditions };
         _generator.BuildRound();
         SetState(RoundState.Building);
         return true;
     }
 
-    private void Prepare(int distance, StagedDungeonGenerationManager.CorridorSide exit, RoundConditions conditions, AltarGifts gifts)
+    private void Prepare(int distance, StagedDungeonGenerationManager.CorridorSide exit, RoundConditions conditions, AltarGifts gifts, int tapes)
     {
         Conditions = conditions;
         Gifts = gifts;
+        Tapes = tapes;
         _generator.DistanceToBoss = distance;
         _generator.SelectedCorridorSide = exit;
         Distance = _generator.DistanceToBoss;
-        Boss = null;
+        _bosses.Clear();
         BossIsDead = false;
         _enemies.Clear();
     }
@@ -269,12 +281,15 @@ public class RoundManager : MMSingleton<RoundManager>
             Perks = _generator.Perks,
             Conditions = Conditions,
             Gifts = Gifts,
+            Tapes = Tapes,
             Plan = PrintOf(_generator.Layout),
             IsReturning = State == RoundState.Returning,
             Open = FogOfWar.Current.Seen.ToList(),
             Killed = Enumerable.Range(0, _enemies.Count).Where(i => !_enemies[i] || _enemies[i].CurrentHealth <= 0).ToList(),
             Taken = contents.Taken,
             Deals = contents.Deals,
+            FoundWalls = FragileWall.Found.Select(wall => wall.Room).ToList(),
+            BrokenWalls = FragileWall.Found.Where(wall => wall.IsBroken).Select(wall => wall.Room).ToList(),
             Left = contents.Left,
             Places = living.Select(unit => unit.transform.position).ToList(),
             Healths = living.Select(unit => Mathf.CeilToInt(unit.Character.CharacterHealth.CurrentHealth)).ToList(),
@@ -297,6 +312,7 @@ public class RoundManager : MMSingleton<RoundManager>
             Add(room.Cells.size);
             Add(room.Door);
         }
+        foreach (Vector2Int cell in layout.Pits) Add(cell);
         return print;
     }
 
@@ -314,7 +330,11 @@ public class RoundManager : MMSingleton<RoundManager>
         // The first frame after the application was in the background is as long as the whole pause.
         if (_slot != null) _slot.PlayTime += Mathf.Min(Time.unscaledDeltaTime, Time.maximumDeltaTime);
         foreach (CharacterRoleProfile unit in Tribe)
-            if (_watched.Add(unit)) unit.Character.CharacterHealth.OnDeath += CountLoss;
+        {
+            if (!_watched.Add(unit)) continue;
+            unit.Character.CharacterHealth.OnHit += () => SaveWithTape(unit);
+            unit.Character.CharacterHealth.OnDeath += CountLoss;
+        }
 
         if (Time.unscaledTime >= _soonSave) SaveProgress();
         if (!SaveSlot.Flush(false)) SaveSoon(); // a failed write is repeated, not left until the next save
@@ -331,7 +351,7 @@ public class RoundManager : MMSingleton<RoundManager>
                     SaveSlot.StoredRound round = SaveSlot.Current.Round;
                     if (round.Distance > 0)
                     {
-                        Prepare(round.Distance, round.Exit, round.Conditions, round.Gifts); // before the tribe appears: the gifts change it
+                        Prepare(round.Distance, round.Exit, round.Conditions, round.Gifts, round.Tapes); // before the tribe appears: the gifts change it
                         _generator.RebuildRound(round.Seed, round.Perks);
                         SetState(RoundState.Building);
                         break;
@@ -475,12 +495,32 @@ public class RoundManager : MMSingleton<RoundManager>
             return SpawnEnemy(kind ? kind.gameObject : null, place, strength, stored.Killed);
         }
 
+        void SpawnBosses(RoundLayout.Room lair)
+        {
+            // Side by side, both as far from the door.
+            Vector2Int[] cells = { lair.Center };
+            if (Has(RoundConditions.TwoBosses))
+            {
+                var across = new Vector2Int(lair.Outward.y, lair.Outward.x);
+                cells = new[] { lair.Center - across, lair.Center + across };
+            }
+            foreach (Vector2Int cell in cells)
+                if (SpawnEnemy(_bossPrefab, _generator.CellToWorld(cell), strength, stored.Killed, toughness) is Health boss) _bosses.Add(boss);
+        }
+
         IEnumerator FillRooms()
         {
             for (int i = 0; i < layout.Rooms.Count; i++)
             {
                 RoundLayout.Room room = layout.Rooms[i];
-                if (room.Kind == RoundLayout.RoomKind.Boss) Boss = SpawnEnemy(_bossPrefab, _generator.CellToWorld(room.Center), strength, stored.Killed, toughness);
+                if (room.Kind == RoundLayout.RoomKind.Boss) SpawnBosses(room);
+                foreach (Vector2Int post in room.Posts)
+                    for (int n = 0; n < perRoom; n++)
+                    {
+                        Random.InitState(_generator.Seed + _enemies.Count);
+                        SpawnGuard(RandomPlace(room, post));
+                        yield return null;
+                    }
                 if (!room.IsGuarded) continue;
 
                 guards[i] = new List<Health>();
@@ -516,7 +556,7 @@ public class RoundManager : MMSingleton<RoundManager>
             if (isFull) break;
         }
 
-        BossIsDead = !Boss; // killed before loading, the reward was given then
+        BossIsDead = _bosses.Count == 0; // killed before loading, the reward was given then
 
         BaseDoor door = _generator.OpenExit(isLoaded);
         if (isLoaded)
@@ -533,6 +573,7 @@ public class RoundManager : MMSingleton<RoundManager>
 
         SetState(RoundState.Running);
         if (stored.IsReturning) ReturnToBase(false);
+        if (Has(RoundConditions.TwoBosses) && _bosses.Count == 1) _bosses[0].GetComponent<BossRage>().Enrage(true); // the other one fell before loading
         SaveProgress();
     }
 
@@ -548,6 +589,22 @@ public class RoundManager : MMSingleton<RoundManager>
         Sound.Play(SoundId.RoomOpened); // after the scholarship: yields to a new point
     }
 
+    /// <summary>The engine tells about a blow before it looks whether the victim is dead: with tape there is no death at all.</summary>
+    private void SaveWithTape(CharacterRoleProfile unit)
+    {
+        Health health = unit.Character.CharacterHealth;
+        if (health.CurrentHealth > 0f || Tapes == 0 || State != RoundState.Running && State != RoundState.Returning) return;
+
+        Tapes--;
+        unit.GetComponent<MMHealthBar>().Initialization(); // at zero it has hidden for good
+        health.SetHealth(health.MaximumHealth * 0.5f);
+        health.DamageDisabled();
+        StartCoroutine(health.DamageEnabled(TapedTime));
+        Sound.Play(SoundId.TapeSaved, unit.transform.position);
+        CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(Loc.F("Скотч спас: {0}", unit.DisplayName), 5f);
+        SaveSoon();
+    }
+
     private void CountLoss()
     {
         if (_slot == null) return;
@@ -560,10 +617,11 @@ public class RoundManager : MMSingleton<RoundManager>
     private void CountKill(Health enemy)
     {
         if (_slot == null) return;
+        bool isBoss = _bosses.Contains(enemy), isVictory = isBoss && !Bosses.Any();
         _slot.EnemiesKilled++;
-        CollectedResourcesManager.Instance.AddResource(ResourceType.Souls, enemy == Boss ? BossSouls(Distance, Conditions) : 1);
+        CollectedResourcesManager.Instance.AddResource(ResourceType.Souls, isVictory ? BossSouls(Distance, Conditions) : 1);
         // In one save with the death: a dead boss gives nothing after loading.
-        if (enemy == Boss)
+        if (isVictory)
         {
             Sound.Play(SoundId.RoundBossDead); // before the reward: its point and message must yield
             RewardForBoss();
@@ -571,7 +629,12 @@ public class RoundManager : MMSingleton<RoundManager>
         else
         {
             Sound.Play(SoundId.EnemyDeath, enemy.transform.position);
-            SaveSoon();
+            if (isBoss)
+            {
+                SaveProgress();
+                Boss.GetComponent<BossRage>().Enrage();
+            }
+            else SaveSoon();
         }
     }
 
@@ -593,11 +656,12 @@ public class RoundManager : MMSingleton<RoundManager>
         SaveProgress();
     }
 
-    /// <summary>Neither the conditions nor the gifts outlive their round.</summary>
+    /// <summary>Neither the conditions nor the gifts nor the tape outlive their round.</summary>
     private void EndConditions()
     {
         Conditions = RoundConditions.None;
         Gifts = AltarGifts.None;
+        Tapes = 0;
     }
 
     private void RewardForBoss()
@@ -644,14 +708,15 @@ public class RoundManager : MMSingleton<RoundManager>
     }
 
     /// <summary>A place in the room away from its door: enemies must not meet the tribe in the doorway.</summary>
-    private Vector3 RandomPlace(RoundLayout.Room room)
+    /// <param name="post">A hangar is big, its enemies stand in groups around such a cell.</param>
+    private Vector3 RandomPlace(RoundLayout.Room room, Vector2Int? post = null)
     {
-        var cells = room.Cells;
-        Vector2Int cell = room.Center;
+        var cells = post.HasValue ? new RectInt(post.Value - Vector2Int.one, Vector2Int.one * 3) : room.Cells;
+        Vector2Int cell = post ?? room.Center;
         for (int attempt = 0; attempt < 10; attempt++)
         {
             var candidate = new Vector2Int(Random.Range(cells.xMin, cells.xMax), Random.Range(cells.yMin, cells.yMax));
-            if ((candidate - room.Door).sqrMagnitude < 4) continue;
+            if ((candidate - room.Door).sqrMagnitude < 4 || !room.Contains(candidate) || _generator.Layout.Pits.Contains(candidate)) continue;
             cell = candidate;
             break;
         }

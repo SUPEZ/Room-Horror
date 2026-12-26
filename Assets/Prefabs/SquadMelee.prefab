@@ -122,7 +122,7 @@ MonoBehaviour:
   MinDamageCaused: 2
   MaxDamageCaused: 2
   Knockback: 1
-  KnockbackForce: {x: 0, y: 0, z: 6}
+  KnockbackForce: {x: 0, y: 0, z: 0}
   KnockbackDirection: 0
   InvincibilityDuration: 0
   CanDamageOwner: 0

@@ -5,12 +5,13 @@ using System;
 public enum RoundConditions
 {
     None = 0,
-    /// <summary>The lamps of the round do not shine, the tribe sees one cell less.</summary>
-    Dark = 1,
+    // 1 was the condition without lamps
     /// <summary>Twice as many enemies in the rooms and in the ambushes.</summary>
     Crowd = 2,
     /// <summary>The boss has more health and is enraged from the first blow.</summary>
-    AngryBoss = 4
+    AngryBoss = 4,
+    /// <summary>The round is won when both are dead. The second one gets enraged as soon as the first one falls.</summary>
+    TwoBosses = 8
 }
 
 /// <summary>What an altar gives the whole tribe until the end of the round (docs-roomhorror/specs/dungeon-places.md). Slots keep the numbers.</summary>

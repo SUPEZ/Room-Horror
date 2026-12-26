@@ -12,7 +12,7 @@ GameObject:
   - component: {fileID: 1676265916017314560}
   - component: {fileID: 8472999433781059554}
   m_Layer: 0
-  m_Name: Map
+  m_Name: Tape
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0

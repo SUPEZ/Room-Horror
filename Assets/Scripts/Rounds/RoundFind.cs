@@ -2,7 +2,7 @@ using System;
 using GameResources;
 using UnityEngine;
 
-/// <summary>What the tribe finds in a round: a blueprint, a map, a captive, a cache. Somebody has to come close, a blueprint can also be clicked.</summary>
+/// <summary>What the tribe finds in a round: a blueprint, a roll of tape, a captive, a cache. Somebody has to come close, a blueprint can also be clicked.</summary>
 [AddComponentMenu("Room Horror/Rounds/Round Find")]
 public class RoundFind : MonoBehaviour
 {
@@ -10,8 +10,8 @@ public class RoundFind : MonoBehaviour
     {
         /// <summary>The dungeon master learns to build one more machine.</summary>
         Blueprint,
-        /// <summary>The fog around goes away.</summary>
-        Map,
+        /// <summary>Saves one tribesman from a deadly blow until the end of the round.</summary>
+        Tape,
         /// <summary>Joins the tribe for free when the guards are dead.</summary>
         Captive,
         /// <summary>Resources in a dead end.</summary>
@@ -19,7 +19,6 @@ public class RoundFind : MonoBehaviour
     }
 
     private const float Reach = 1.6f;
-    private const int MapDistance = 12;
 
     [SerializeField] private Kind _kind;
     [SerializeField, Tooltip("Shows the drawing of the machine or the captive")] private SpriteRenderer _picture;
@@ -63,6 +62,7 @@ public class RoundFind : MonoBehaviour
             TryTake();
             return null;
         }
+        if (_kind == Kind.Tape) return Loc.T("Скотч спасает от смерти: пошлите сюда юнита");
 
         return IsGuarded != null && IsGuarded()
             ? Loc.T("Клетку стерегут враги")
@@ -83,8 +83,8 @@ public class RoundFind : MonoBehaviour
             case Kind.Blueprint:
                 DungeonMaster.Current.Learn(Machine);
                 break;
-            case Kind.Map:
-                FogOfWar.Current.Look(FogOfWar.Current.CellOf(transform.position), MapDistance);
+            case Kind.Tape:
+                RoundManager.Instance.AddTape();
                 break;
             case Kind.Captive:
                 CharacterSpawner.Instance.SpawnCharacter(Role, transform.position);
