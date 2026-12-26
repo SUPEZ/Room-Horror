@@ -30,6 +30,11 @@ public sealed class Upgrades : MonoBehaviour
     [SerializeField, Min(1)] private int _firstLevel = 40;
     [SerializeField, Min(0), Tooltip("Every next level costs more by so many percent")] private int _levelStep = 10;
 
+    // While the slot is closed: nothing for a short break, not more than a night, a quarter of the pace of a table.
+    private const float ShortestAbsence = 5f * 60f;
+    private const float LongestAbsence = 8f * 60f * 60f;
+    private const float AbsentPace = 0.25f;
+
     private readonly UpgradeTree.Node[] _learnt = new UpgradeTree.Node[Enum.GetValues(typeof(UpgradeType)).Length];
     private float _unfinished; // less than one scholarship, a table gives it bit by bit
 
@@ -99,7 +104,23 @@ public sealed class Upgrades : MonoBehaviour
     public void StudyBoss(int distance) => Study(_perBossCell * distance * Explorers);
     private void StudyAtTables() => Study(AtTables / _secondsAtTable);
 
-    private void Study(float scholarship)
+    /// <summary>What the scientists have gathered at the tables while the slot was closed. Called once, when the tribe of the slot is back.</summary>
+    public void StudyWhileClosed()
+    {
+        float away = (float)SaveSlot.Current.ClosedFor.TotalSeconds;
+        if (away < ShortestAbsence) return;
+
+        int places = ScholarTables.Current.Standing.Sum(table => ScholarTables.Current.IsBig(table) ? 4 : 1);
+        int workers = CharacterTaskManager.Instance.GetCharactersByRole(CharacterRoleType.Scientist)
+            .Count(unit => TribeBehavior.GroupOf(unit).Work == TribeWork.AtTable);
+        int before = SaveSlot.Current.Scholarship;
+        Study(Mathf.Min(places, workers) * Mathf.Min(away, LongestAbsence) * AbsentPace / _secondsAtTable, isSilent: true); // a slot opens with one sound
+
+        int gained = SaveSlot.Current.Scholarship - before;
+        if (gained > 0) CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(Loc.F("Пока игра была закрыта, учёные набрали учёности: {0}", gained), 8f);
+    }
+
+    private void Study(float scholarship, bool isSilent = false)
     {
         _unfinished += scholarship * (1f + (Of(UpgradeType.Degree) + DungeonMaster.BonusOf(MachineType.Microscope)) / 100f);
         int gained = Mathf.FloorToInt(_unfinished + 0.001f); // six sixths are a little less than one
@@ -108,7 +129,7 @@ public sealed class Upgrades : MonoBehaviour
         _unfinished -= gained;
         int level = Progress.level;
         SaveSlot.Current.Scholarship += gained;
-        if (Progress.level > level)
+        if (Progress.level > level && !isSilent)
         {
             Sound.Play(SoundId.UpgradePoint);
             CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(Loc.T("Учёность выросла: есть очко улучшений"));
@@ -127,6 +148,7 @@ public sealed class Upgrades : MonoBehaviour
             ResourceType.Circuits => new Price(0, 0, _magnifierFind.Circuits),
             _ => new Price(_magnifierFind.Cardboard)
         };
+        find *= RoundManager.FactorOf(AltarGifts.Bounty);
         find.Give();
         CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(Loc.F("Учёный нашёл у стены: {0}", find));
         RoundManager.Instance.SaveSoon();

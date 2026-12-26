@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -10,6 +11,12 @@ public class BaseBuilding : MonoBehaviour
 {
     /// <summary>Everything that stands on the grid.</summary>
     public static readonly List<BaseBuilding> All = new List<BaseBuilding>();
+
+    /// <summary>Percent of its own bonus a machine gets for every neighbour of another kind.</summary>
+    public const int PerNeighbour = 10;
+
+    /// <summary>Grows with every change of what stands where.</summary>
+    public static int Changes { get; private set; }
 
     [SerializeField, Min(1), Tooltip("Side of the square place in cells of one metre")] private int _size = 1;
 
@@ -23,9 +30,31 @@ public class BaseBuilding : MonoBehaviour
     /// <summary>Null for decor.</summary>
     public MachineType? Machine { get; private set; }
 
-    private void OnEnable() => All.Add(this);
+    private void OnEnable()
+    {
+        All.Add(this);
+        Changes++;
+    }
 
-    private void OnDisable() => All.Remove(this);
+    private void OnDisable()
+    {
+        All.Remove(this);
+        Changes++;
+    }
+
+    /// <summary>Squares that share a piece of a side, a corner does not count.</summary>
+    public static bool Touch(RectInt a, RectInt b)
+    {
+        int x = Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin);
+        int y = Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin);
+        return (x == 0 && y > 0) || (y == 0 && x > 0);
+    }
+
+    /// <summary>One machine of every other kind that touches the place. All tables are one kind, decor is none.</summary>
+    /// <param name="moved">The thing that is being moved is not its own neighbour.</param>
+    public static IEnumerable<BaseBuilding> Neighbours(RectInt place, MachineType kind, BaseBuilding moved = null) => All
+        .Where(other => other != moved && other.Machine is MachineType near && near != kind && Touch(place, other.Cells))
+        .GroupBy(other => other.Machine).Select(same => same.First());
 
     /// <param name="placed">Called after every move with the new cell.</param>
     public void Setup(string title, MachineType? machine, Vector2Int cell, Action<Vector2Int> placed)
@@ -40,6 +69,7 @@ public class BaseBuilding : MonoBehaviour
     {
         Cell = cell;
         transform.position = BaseGrid.ToWorld(cell, _size);
+        Changes++;
         StartCoroutine(PushUnitsOut());
         _placed?.Invoke(cell); // the last: four tables become one, the moved one is switched off then
     }

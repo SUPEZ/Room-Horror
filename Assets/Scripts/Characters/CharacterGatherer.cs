@@ -50,7 +50,7 @@ public class CharacterGatherer : MonoBehaviour
     public bool HasActiveTask => _currentTask != null && !_currentTask.IsTerminal;
     public bool IsGathering => _currentTask != null && _currentTask.State == GatherTaskState.Gathering;
 
-    /// <summary>Gathered resources the unit carries until it comes to the dungeon master.</summary>
+    /// <summary>Gathered resources the unit carries until it comes to the dungeon master or to the camp of the round.</summary>
     public int Cargo { get; private set; }
     public ResourceType CargoType { get; private set; }
     public int Capacity => _capacity + ExtraCapacity;
@@ -352,15 +352,16 @@ public class CharacterGatherer : MonoBehaviour
     {
         DungeonMaster master = DungeonMaster.Current;
         if (master != null && master.IsNear(transform.position)) GiveCargo();
+        else if (Automation.IsRunning && RoundCamp.IsNear(transform.position)) GiveCargo(true);
     }
 
     /// <summary>The cargo goes to the stock, from any distance.</summary>
-    public void GiveCargo()
+    public void GiveCargo(bool isAtCamp = false)
     {
         DungeonMaster master = DungeonMaster.Current;
         if (Cargo == 0 || master == null) return;
 
-        master.Feed(CargoType, Cargo);
+        master.Feed(CargoType, Cargo, isAtCamp);
         SetCargo(CargoType, 0);
     }
 

@@ -425,3 +425,42 @@ MonoBehaviour:
       Iron: 30
       Circuits: 0
     Value: 10
+  - Type: 29
+    Title: "\u041A\u043E\u043D \u0437\u0430 \u043A\u043E\u043D\u043E\u043C"
+    Effect: "\u043F\u043B\u0435\u043C\u044F \u0441\u0430\u043C\u043E \u0443\u0445\u043E\u0434\u0438\u0442 \u0434\u043E\u043C\u043E\u0439, \u043A\u043E\u0433\u0434\u0430 \u0434\u0435\u043B\u0430\u0442\u044C \u043D\u0435\u0447\u0435\u0433\u043E, \u0438 \u0441\u0430\u043C\u043E \u043D\u0430\u0447\u0438\u043D\u0430\u0435\u0442 \u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u0439 \u043A\u043E\u043D"
+    Icon: {fileID: 617693253, guid: 7d1f0c6b52e84a0fb0a7c93e14d2a865, type: 3}
+    IsNew: 0
+    Place: {x: 0, y: -4.4}
+    After: 190000001a000000
+    Points: 2
+    Price:
+      Cardboard: 240
+      Iron: 80
+      Circuits: 0
+    Value: 0
+  - Type: 30
+    Title: "\u0421\u043A\u043E\u0440\u0430\u044F \u043F\u043E\u043C\u043E\u0449\u044C"
+    Effect: "\u043A\u043B\u0435\u0439\u0449\u0438\u043A\u0438 \u0441\u0430\u043C\u0438 \u0438\u0434\u0443\u0442 \u043A \u0440\u0430\u043D\u0435\u043D\u044B\u043C \u0432 \u043A\u043E\u043D\u0435 \u0438 \u043B\u0435\u0447\u0430\u0442 \u0438\u0445"
+    Icon: {fileID: -2100367850, guid: 7d1f0c6b52e84a0fb0a7c93e14d2a865, type: 3}
+    IsNew: 0
+    Place: {x: 2.9, y: -3.2}
+    After: 1a000000
+    Points: 1
+    Price:
+      Cardboard: 120
+      Iron: 30
+      Circuits: 0
+    Value: 0
+  - Type: 31
+    Title: "\u041F\u0440\u0438\u0432\u0430\u043B"
+    Effect: "\u0432 \u043A\u043E\u043D\u0435 \u043E\u0442 60 \u043A\u043B\u0435\u0442\u043E\u043A \u043F\u043E\u0441\u0435\u0440\u0435\u0434\u0438\u043D\u0435 \u0435\u0441\u0442\u044C \u043F\u0440\u0438\u0432\u0430\u043B: \u043E\u043D \u043B\u0435\u0447\u0438\u0442 \u0438 \u043F\u0440\u0438\u043D\u0438\u043C\u0430\u0435\u0442 \u0433\u0440\u0443\u0437"
+    Icon: {fileID: 1083481327, guid: eb46c5fe9ab57df5e0e173b210ed863a, type: 3}
+    IsNew: 0
+    Place: {x: 3.4, y: 3.4}
+    After: 14000000
+    Points: 1
+    Price:
+      Cardboard: 160
+      Iron: 50
+      Circuits: 0
+    Value: 0

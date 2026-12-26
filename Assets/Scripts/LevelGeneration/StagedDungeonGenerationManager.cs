@@ -170,6 +170,7 @@ public class StagedDungeonGenerationManager : MonoBehaviour
             Add(RoundPerks.RichBoss, Upgrades.Has(UpgradeType.RichBoss));
             Add(RoundPerks.RichVeins, Upgrades.Has(UpgradeType.RichVeins));
             Add(RoundPerks.OldMap, Upgrades.Has(UpgradeType.OldMap));
+            Add(RoundPerks.Camp, Upgrades.Has(UpgradeType.Camp));
             return perks;
         }
     }
@@ -375,8 +376,9 @@ public class StagedDungeonGenerationManager : MonoBehaviour
             _executor.PaintStagedSection(_mainRoomPlannerName, $"{room.Kind} room {i}", room.AllCells, instructions, Seed + i + 1, RoundRoot);
         }
 
+        bool isDark = RoundManager.Has(RoundConditions.Dark);
         foreach (RoundLayout.Lamp lamp in layout.Lamps)
-            HangLamp(lamp.Cell, lamp.Wall, lamp.IsAtBoss ? _bossLampColour : _lampColours.Evaluate((float)lamp.Depth / _distanceToBoss), lamp.IsFaulty, RoundRoot);
+            HangLamp(lamp.Cell, lamp.Wall, lamp.IsAtBoss ? _bossLampColour : _lampColours.Evaluate((float)lamp.Depth / _distanceToBoss), lamp.IsFaulty, RoundRoot, isDark);
 
         yield return RebuildRuntimeNavMesh();
 
@@ -441,11 +443,11 @@ public class StagedDungeonGenerationManager : MonoBehaviour
         }
     }
 
-    private void HangLamp(Vector2Int cell, Vector2Int wall, Color colour, bool faulty, Transform parent)
+    private void HangLamp(Vector2Int cell, Vector2Int wall, Color colour, bool faulty, Transform parent, bool isDead = false)
     {
         Vector3 place = (CellToWorld(cell) + CellToWorld(cell + wall)) * 0.5f;
         Lamp lamp = Instantiate(_lampPrefab, place, Quaternion.LookRotation(new Vector3(wall.x, 0f, wall.y)), parent);
-        lamp.Setup(colour, faulty);
+        lamp.Setup(colour, faulty, isDead);
     }
 
     private static SpawnInstructionGuide CreateInstruction(Vector2Int cell, Vector2Int direction, int id)

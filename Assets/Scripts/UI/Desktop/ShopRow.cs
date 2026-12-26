@@ -22,6 +22,7 @@ public sealed class ShopRow : MonoBehaviour
     [SerializeField] private TMP_Text _title;
     [SerializeField] private TMP_Text _details;
     [SerializeField, Tooltip("In the order of Price.Types")] private PriceLine[] _price;
+    [SerializeField] private PriceLine _souls;
     [SerializeField, Tooltip("Shown instead of the price")] private TMP_Text _note;
     [SerializeField] private Button _buy;
     [SerializeField, Tooltip("Second action, for example moving a machine")] private Button _more;
@@ -35,6 +36,7 @@ public sealed class ShopRow : MonoBehaviour
     /// <summary>Resources that are not enough are red, then the button is off.</summary>
     public void SetPrice(Price price)
     {
+        HideSouls();
         bool affordable = true;
         int shown = 0;
         for (int i = 0; i < _price.Length; i++)
@@ -52,9 +54,27 @@ public sealed class ShopRow : MonoBehaviour
         _buy.interactable = affordable;
     }
 
+    // Only the rows that sell for souls have the line.
+    private void HideSouls()
+    {
+        if (_souls.Line) _souls.Line.SetActive(false);
+    }
+
+    /// <summary>Souls are a price of their own, Price does not know them.</summary>
+    public void SetSoulPrice(int souls)
+    {
+        SetNote("");
+        bool enough = CollectedResourcesManager.Instance.GetAmount(ResourceType.Souls) >= souls;
+        _souls.Line.SetActive(true);
+        _souls.Amount.text = souls.ToString();
+        _souls.Amount.color = enough ? Enough : Missing;
+        _buy.interactable = enough;
+    }
+
     /// <summary>There is nothing to buy any more.</summary>
     public void SetNote(string note)
     {
+        HideSouls();
         foreach (PriceLine line in _price) line.Line.SetActive(false);
         _note.text = note;
         _buy.interactable = false;

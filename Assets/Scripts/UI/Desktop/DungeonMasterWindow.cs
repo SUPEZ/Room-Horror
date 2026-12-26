@@ -6,11 +6,20 @@ using GameResources;
 using TMPro;
 using UnityEngine;
 
-/// <summary>For the resources it was fed with, the dungeon master makes tribesmen, builds machines and sells decor. One list for four tabs.</summary>
+/// <summary>For the resources it was fed with, the dungeon master makes tribesmen, builds machines and sells decor. One list for five tabs.</summary>
 [AddComponentMenu("Room Horror/UI/Dungeon Master Window")]
 public sealed class DungeonMasterWindow : MonoBehaviour
 {
-    private enum Tab { Units, Machines, Decor, Behavior }
+    private enum Tab { Units, Machines, Decor, Behavior, Souls }
+
+    // In the order of SoulUpgradeType
+    private static readonly (string title, string effect)[] SoulTexts =
+    {
+        ("Злость", "+{0:0.#} % к урону"),
+        ("Живучесть", "+{0:0.#} % к здоровью"),
+        ("Сноровка", "+{0:0.#} % к добыче"),
+        ("Прыть", "+{0:0.#} % к ходьбе")
+    };
 
     [SerializeField, Tooltip("In the order of Tab")] private TabStrip _tabs;
     [SerializeField, Tooltip("Copied for every line of the open tab")] private ShopRow _rowTemplate;
@@ -19,6 +28,7 @@ public sealed class DungeonMasterWindow : MonoBehaviour
     [SerializeField, Tooltip("Says why the list is empty")] private TMP_Text _hint;
     [SerializeField] private TMP_Text _status;
     [SerializeField, Tooltip("A tribesman in the list")] private Sprite _tribesman;
+    [SerializeField, Tooltip("In the order of SoulUpgradeType")] private Sprite[] _soulIcons;
 
     private readonly List<(GameObject row, Action refresh)> _rows = new List<(GameObject, Action)>();
     private List<TribeGroup> _groups = new List<TribeGroup>(); // shown on the tab «Поведение»
@@ -87,6 +97,9 @@ public sealed class DungeonMasterWindow : MonoBehaviour
                 _groups = LivingGroups();
                 foreach (TribeGroup group in _groups) AddGroup(group);
                 break;
+            case Tab.Souls:
+                foreach (SoulUpgradeType type in SoulUpgrades.All) AddSoulUpgrade(type);
+                break;
         }
 
         Refresh();
@@ -120,7 +133,9 @@ public sealed class DungeonMasterWindow : MonoBehaviour
 
             int level = DungeonMaster.MachineLevel(type);
             row.Title.text = Loc.T(machine.Title);
-            row.Details.text = master.EffectOf(type) + "\n" + (level > 0 ? Loc.F("уровень {0} из {1}", level, master.MaxMachineLevel)
+            int neighbours = level > 0 ? DungeonMaster.NeighbourBonus(type) : 0;
+            row.Details.text = master.EffectOf(type) + "\n" + (neighbours > 0 ? Loc.F("уровень {0}/{1}, соседи +{2} %", level, master.MaxMachineLevel, neighbours)
+                : level > 0 ? Loc.F("уровень {0} из {1}", level, master.MaxMachineLevel)
                 : DungeonMaster.HasBlueprint(type) ? Loc.T("чертёж найден, место 2×2") : Loc.T("изучен, место 2×2"));
             SetCaption(row.Buy, level == 0 ? Loc.T("Построить") : Loc.T("Улучшить"));
             SetCaption(row.More, Loc.T("Переставить"));
@@ -230,6 +245,24 @@ public sealed class DungeonMasterWindow : MonoBehaviour
         added.Buy.onClick.AddListener(() => Builder.Begin(Decor.Current.PlanOf(item)));
     }
 
+    private void AddSoulUpgrade(SoulUpgradeType type)
+    {
+        ShopRow added = AddRow(_soulIcons[(int)type], row =>
+        {
+            int level = SoulUpgrades.LevelOf(type);
+            (string title, string effect) = SoulTexts[(int)type];
+            row.Title.text = Loc.F("{0}, уровень {1}", Loc.T(title), level);
+            row.Details.text = Loc.F("сейчас {0}", Loc.F(effect, SoulUpgrades.BonusAt(type, level))) + "\n"
+                + Loc.F("дальше {0}", Loc.F(effect, SoulUpgrades.BonusAt(type, level + 1)));
+            SetCaption(row.Buy, Loc.T("Усилить"));
+            row.SetSoulPrice(SoulUpgrades.PriceOf(type));
+        });
+        // The pictures are 24×24, a whole size keeps their pixels.
+        added.Icon.rectTransform.sizeDelta = new Vector2(24f, 24f);
+        added.Icon.rectTransform.anchoredPosition += new Vector2(5f, -6f);
+        added.Buy.onClick.AddListener(() => Do(() => SoulUpgrades.TryBuy(type)));
+    }
+
     private ShopRow AddRow(Sprite icon, Action<ShopRow> refresh)
     {
         ShopRow row = Instantiate(_rowTemplate, _rowTemplate.transform.parent);
@@ -258,6 +291,7 @@ public sealed class DungeonMasterWindow : MonoBehaviour
         _status.text = tab == Tab.Units ? Loc.F("В племени: {0}", CharacterTaskManager.Instance.RegisteredCharacters.Count)
             : tab == Tab.Machines ? Loc.F("Найдено чертежей: {0} из {1}", KnownMachines.Count(DungeonMaster.HasBlueprint), DungeonMaster.BlueprintCount)
             : tab == Tab.Decor ? Loc.T("Правая кнопка по вещи на базе — переставить или убрать")
+            : tab == Tab.Souls ? Loc.F("Душ: {0}", CollectedResourcesManager.Instance.GetAmount(ResourceType.Souls))
             : Loc.T("Новые соплеменники попадают в первую группу");
     }
 

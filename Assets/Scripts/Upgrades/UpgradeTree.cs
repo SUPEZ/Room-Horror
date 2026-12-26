@@ -14,7 +14,11 @@ public enum UpgradeType
     // Automation
     AutomationPanel, Stealth, AutoGather, AutoFight, AutoBoss,
     // The tribe again
-    Magnifier
+    Magnifier,
+    // Automation again
+    AutoRound, AutoHeal,
+    // The dungeon again
+    Camp
 }
 
 /// <summary>What a tribe is made of. Only the cardboard one can be played now.</summary>

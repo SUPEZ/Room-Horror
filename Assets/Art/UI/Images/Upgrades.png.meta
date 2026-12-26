@@ -3,6 +3,9 @@ guid: eb46c5fe9ab57df5e0e173b210ed863a
 TextureImporter:
   internalIDToNameTable:
   - first:
+      213: 1083481327
+    second: Camp
+  - first:
       213: 138470704
     second: Magnifier
   - first:
@@ -834,6 +837,28 @@ TextureImporter:
       indices: 
       edges: []
       weights: []
+    - serializedVersion: 2
+      name: Camp
+      rect:
+        serializedVersion: 2
+        x: 19
+        y: 3
+        width: 24
+        height: 24
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: c0949cef04a18b6577639b07ea51800b
+      internalID: 1083481327
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
     outline: []
     customData: 
     physicsShape: []
@@ -848,6 +873,7 @@ TextureImporter:
     spriteCustomMetadata:
       entries: []
     nameFileIdTable:
+      Camp: 1083481327
       Magnifier: 138470704
       BetterGrinder: 1419528241
       BetterLaminator: 899353596

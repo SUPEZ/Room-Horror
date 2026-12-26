@@ -143,11 +143,12 @@ public class DungeonMaster : MonoBehaviour
         return NavMesh.SamplePosition(edge, out NavMeshHit hit, 4f, NavMesh.AllAreas) ? hit.position : edge;
     }
 
-    public void Feed(ResourceType type, int amount)
+    /// <param name="isAtCamp">The cargo was left at the camp of the round, the dungeon master gets it from there.</param>
+    public void Feed(ResourceType type, int amount, bool isAtCamp = false)
     {
-        CollectedResourcesManager.Instance.AddResource(type, amount);
-        _chewTime = 0f;
-        Sound.Play(SoundId.CargoDelivered, transform.position);
+        CollectedResourcesManager.Instance.AddResource(type, Mathf.RoundToInt(amount * RoundManager.FactorOf(AltarGifts.Bounty)));
+        if (!isAtCamp) _chewTime = 0f;
+        Sound.Play(SoundId.CargoDelivered, isAtCamp ? RoundCamp.Current.transform.position : transform.position);
         RoundManager.Instance.SaveSoon();
     }
 
@@ -160,7 +161,14 @@ public class DungeonMaster : MonoBehaviour
     }
 
     /// <summary>What the machine gives now, 0 until it is built.</summary>
-    public static float BonusOf(MachineType machine) => Current ? MachineLevel(machine) * Current.PerLevel(machine) : 0f;
+    public static float BonusOf(MachineType machine) => Current ? Current.Grown(machine, MachineLevel(machine)) : 0f;
+
+    /// <summary>The bonus of so many levels, with what the neighbours add.</summary>
+    private float Grown(MachineType machine, int level)
+    {
+        float bonus = level * PerLevel(machine) * (100 + NeighbourBonus(machine)) / 100f;
+        return machine == MachineType.Press ? Mathf.Ceil(bonus) : bonus; // pieces of cargo: the share of a neighbour must not be rounded away
+    }
 
     private float PerLevel(MachineType machine) => _machines[(int)machine].PerLevel + machine switch
     {
@@ -170,8 +178,15 @@ public class DungeonMaster : MonoBehaviour
         _ => 0f
     };
 
+    /// <summary>Percent the neighbours of a standing machine add to it, 0 without neighbours.</summary>
+    public static int NeighbourBonus(MachineType machine)
+    {
+        BaseBuilding building = Current ? Current._builtMachines[(int)machine] : null;
+        return building ? BaseBuilding.PerNeighbour * BaseBuilding.Neighbours(building.Cells, machine, building).Count() : 0;
+    }
+
     /// <summary>For the player: what the machine gives now, or what its first level will give.</summary>
-    public string EffectOf(MachineType machine) => Loc.F(_machines[(int)machine].Effect, PerLevel(machine) * Mathf.Max(1, MachineLevel(machine)));
+    public string EffectOf(MachineType machine) => Loc.F(_machines[(int)machine].Effect, Grown(machine, Mathf.Max(1, MachineLevel(machine))));
 
     /// <summary>The upgrade that teaches the machine, null when its blueprint lies in rounds.</summary>
     private static UpgradeType? TaughtBy(MachineType machine) => machine switch
@@ -245,7 +260,7 @@ public class DungeonMaster : MonoBehaviour
     /// <summary>Lets the player choose the place, the click pays.</summary>
     public BuilderMode.Plan PlanOf(MachineType type) => type == MachineType.ScholarTable ? ScholarTables.Current.Plan : new BuilderMode.Plan
     {
-        Title = _machines[(int)type].Title, Prefab = _machinePrefab, Sprite = _machines[(int)type].Sprite, Build = cell => TryBuildMachine(type, cell)
+        Title = _machines[(int)type].Title, Machine = type, Prefab = _machinePrefab, Sprite = _machines[(int)type].Sprite, Build = cell => TryBuildMachine(type, cell)
     };
 
     public bool TryUpgradeMachine(MachineType machine)
@@ -268,7 +283,8 @@ public class DungeonMaster : MonoBehaviour
         levels[(int)machine] = level;
     }
 
-    private void ApplyMachines()
+    /// <summary>After every change of the machines and of their places: levels and neighbours change the tribe.</summary>
+    public void ApplyMachines()
     {
         foreach (CharacterRoleProfile unit in CharacterTaskManager.Instance.RegisteredCharacters) CharacterSpawner.Instance.ApplyStats(unit);
         RoundManager.Instance.SaveProgress();
@@ -322,7 +338,7 @@ public class DungeonMaster : MonoBehaviour
         building.Setup(machine.Title, type, cell, moved =>
         {
             StoreCell(type, moved);
-            RoundManager.Instance.SaveProgress();
+            ApplyMachines();
         });
         _builtMachines[(int)type] = building;
     }

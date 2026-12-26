@@ -225,6 +225,12 @@ namespace GameModes
                     string advice = find.Click();
                     if (advice != null) Tell(advice);
                 }
+
+                var place = hit.collider.GetComponentInParent<RoundPlace>();
+                if (place != null) place.Click();
+
+                var enemy = hit.collider.GetComponentInParent<EnemyKind>();
+                if (enemy != null) Tell(Loc.F("{0}: {1}", Loc.T(enemy.Title), Loc.T(enemy.Habit)), 5f);
             }
             else
             {
@@ -321,10 +327,10 @@ namespace GameModes
         public void RequestMenu(CharacterRoleProfile unit) => UnitMenuRequested?.Invoke(unit);
 
         /// <summary>Shows a short message in the squad window.</summary>
-        public void Tell(string text)
+        public void Tell(string text, float seconds = 3f)
         {
             _feedback = text;
-            _feedbackUntil = Time.unscaledTime + 3f;
+            _feedbackUntil = Time.unscaledTime + seconds;
         }
 
         /// <summary>Answer to an order of the player: a line in the squad window and a sound.</summary>
@@ -375,6 +381,10 @@ namespace GameModes
             {
                 // The side of a cage is not a floor, but the player means the cage.
                 OrderMoveTo(hit.collider.GetComponentInParent<RoundFind>().transform.position);
+            }
+            else if (hit.collider.GetComponentInParent<RoundPlace>())
+            {
+                OrderMoveTo(hit.collider.GetComponentInParent<RoundPlace>().transform.position);
             }
             else if (!hit.collider.GetComponentInParent<CharacterProvider>() && hit.normal.y > 0.5f)
             {

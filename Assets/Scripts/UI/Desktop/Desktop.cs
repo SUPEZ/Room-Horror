@@ -38,6 +38,7 @@ public sealed class Desktop : MonoBehaviour
 
     [SerializeField] private Launcher[] _launchers;
     [SerializeField, Tooltip("Opens when the player clicks the dungeon master")] private DesktopWindow _dungeonMasterWindow;
+    [SerializeField, Tooltip("Opens when the player clicks an altar or a shop")] private PlaceWindow _placeWindow;
     [SerializeField, Tooltip("Caption of the icon, it counts the free points")] private TMP_Text _upgradesLabel;
     [SerializeField, Tooltip("Appears with its upgrade")] private GameObject _automationIcon;
     [SerializeField] private MessageBox _messages;
@@ -116,6 +117,7 @@ public sealed class Desktop : MonoBehaviour
         ShowStartMenu(false);
 
         DungeonMaster.Clicked += OpenDungeonMaster;
+        RoundPlace.Clicked += OpenPlace;
         Loc.Changed += TranslateCaptions;
         _started = true;
         Sound.Play(SoundId.UiStartup);
@@ -124,6 +126,7 @@ public sealed class Desktop : MonoBehaviour
     private void OnDestroy()
     {
         DungeonMaster.Clicked -= OpenDungeonMaster;
+        RoundPlace.Clicked -= OpenPlace;
         Loc.Changed -= TranslateCaptions;
     }
 
@@ -138,6 +141,7 @@ public sealed class Desktop : MonoBehaviour
         int points = Upgrades.Current ? Upgrades.Current.Points : 0;
         _upgradesLabel.text = points > 0 ? Loc.F("Улучшения ({0})", points) : Loc.T("Улучшения");
         _automationIcon.SetActive(Upgrades.Has(UpgradeType.AutomationPanel));
+        RefreshPlaceWindow();
     }
 
     // ===== Size =====
@@ -191,6 +195,27 @@ public sealed class Desktop : MonoBehaviour
     }
 
     private void OpenDungeonMaster() => Open(_dungeonMasterWindow);
+
+    private void OpenPlace(RoundPlace place)
+    {
+        _placeWindow.Show(place);
+        Open(_placeWindow.GetComponent<DesktopWindow>());
+        RefreshPlaceWindow();
+    }
+
+    // The title says which of the two places is open, the window goes away together with its place.
+    private void RefreshPlaceWindow()
+    {
+        var window = _placeWindow.GetComponent<DesktopWindow>();
+        GameObject task = _tasks[window].gameObject;
+        if (_placeWindow.Place)
+        {
+            string title = Loc.T(_placeWindow.Title);
+            window.TitleBar.GetComponentInChildren<TMP_Text>().text = title;
+            task.GetComponentInChildren<TMP_Text>().text = title;
+        }
+        else if (task.activeSelf) Close(window);
+    }
 
     private void Hide(DesktopWindow window)
     {

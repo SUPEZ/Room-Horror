@@ -17,8 +17,9 @@ public class SquadOrderRunner : MonoBehaviour
     public const int TribeLayer = 9;
     public const int HostileLayer = 13;
     private const int WallLayer = 7;
+    public const int WallMask = 1 << WallLayer;
 
-    private const float AttackRange = 1.8f;
+    private const float MeleeRange = 1.8f;
     // The unit pivot is 0.35 above the NavMesh and the engine measures in 3D: this is about 0.28 on the floor.
     private const float WaypointRadius = 0.45f;
     private const float PassedWaypointRadius = 1f;
@@ -29,6 +30,9 @@ public class SquadOrderRunner : MonoBehaviour
     private const float BlockedTime = 0.5f;
     private const float NextNodeRadius = 12f;
     private const float LookTime = 3f; // of a scientist at a wall
+    // A medic heals within 5 m. Two borders: with one it would walk to and fro behind a patient who moves.
+    private const float BesideRadius = 3f;
+    private const float FollowRadius = 4f;
     private const float WoundedShare = 1f / 3f; // at 150 cells a warrior without upgrades survives two more blows, it needs about that long to break away
 
     public enum Order
@@ -37,11 +41,15 @@ public class SquadOrderRunner : MonoBehaviour
         /// <summary>A scientist at a table.</summary>
         Work,
         /// <summary>A scientist looks at the walls of the dungeon.</summary>
-        Inspect
+        Inspect,
+        /// <summary>A medic stays beside a wounded tribesman until it is whole.</summary>
+        Heal
     }
 
-    [SerializeField, Min(1), Tooltip("Damage of one hit, tribesmen get it from their role")] private int _damage = 5;
+    [SerializeField, Min(1), Tooltip("Damage of one hit, tribesmen get it from their role")] private float _damage = 5f;
     [SerializeField, Min(0f), Tooltip("An idle or working unit attacks enemies it sees within this distance")] private float _sightRadius = 8f;
+    [SerializeField, Min(0.5f), Tooltip("Metres to the enemy it can hit")] private float _attackRange = MeleeRange;
+    [SerializeField, Min(0.1f), Tooltip("How many times more often it hits than its weapon does")] private float _pace = 1f;
 
     private static readonly Collider[] Seen = new Collider[32];
 
@@ -54,6 +62,8 @@ public class SquadOrderRunner : MonoBehaviour
     private AIBrain _brain;
     private bool _restoreBrain;
     private Weapon _tunedWeapon;
+    private float _weaponPeriod; // seconds between two blows without the pace
+    private bool _shoots; // the weapon has no blow of its own: a ball and a blast are stopped by walls
     private Health _enemy;
     private Health _blocker; // the nearest enemy when the unit cannot get to its own one
     private bool _onItsOwn; // the fight was started by the unit itself, not by the player
@@ -88,7 +98,13 @@ public class SquadOrderRunner : MonoBehaviour
     /// <summary>The side of the table, see ScholarTables.PlaceAt.</summary>
     public int Side { get; private set; }
 
-    /// <summary>A scientist has come to its place at the table or at the wall.</summary>
+    /// <summary>Whom a medic heals or walks to, null when it does something else.</summary>
+    public CharacterRoleProfile Patient { get; private set; }
+
+    /// <summary>What a scout was sent to take. Null when it does something else, and as soon as the tribe has got it.</summary>
+    public RoundFind Find { get; private set; }
+
+    /// <summary>A scientist has come to its place at the table or at the wall, a medic to its patient.</summary>
     public bool IsInPlace { get; private set; }
 
     /// <summary>A scientist has looked at its wall long enough. It stays there until it gets the next one: without the order it would not explore for that moment.</summary>
@@ -109,13 +125,13 @@ public class SquadOrderRunner : MonoBehaviour
     /// <summary>A scout, when the tribe has learnt it.</summary>
     public bool CanHide => _profile && _profile.Role == CharacterRoleType.Scout && Upgrades.Has(UpgradeType.Stealth);
 
-    /// <summary>On its way into the fog, or home from there with the automation: nobody chooses it as a target and it starts no fights.</summary>
-    public bool IsHidden => (Current == Order.Explore || Current == Order.Return && IsAutomatic) && CanHide;
+    /// <summary>On its way into the fog, or to a find and home with the automation: nobody chooses it as a target and it starts no fights.</summary>
+    public bool IsHidden => (Current == Order.Explore || IsAutomatic && (Current == Order.Return || Find)) && CanHide;
 
     /// <summary>A unit that has started a fight itself follows its enemy so far from its post.</summary>
     public float ChaseRadius => _sightRadius * 2f;
 
-    public int Damage
+    public float Damage
     {
         get => _damage;
         set
@@ -240,6 +256,14 @@ public class SquadOrderRunner : MonoBehaviour
         return nearest ? TryMove(nearest.transform.position) : Reject("Move", "no find is visible");
     }
 
+    /// <summary>Walks to this find for the automation.</summary>
+    public bool TryCollect(RoundFind find)
+    {
+        if (!TryMove(find.transform.position)) return false;
+        Find = find;
+        return true;
+    }
+
     public bool TryGather(ResourceNode node)
     {
         if (!Available) return Reject("Gather", "unit is unavailable (component disabled, character is not AI, or character is dead)");
@@ -300,6 +324,19 @@ public class SquadOrderRunner : MonoBehaviour
         return true;
     }
 
+    /// <summary>A medic walks to a wounded tribesman and stays beside it until it is whole or at the base.</summary>
+    public bool TryHeal(CharacterRoleProfile patient)
+    {
+        if (!Available) return Reject("Heal", "unit is unavailable (component disabled, character is not AI, or character is dead)");
+        if (!TryGetComponent(out TribeMedic _)) return Reject("Heal", "only a medic can heal");
+        if (!patient || patient == _profile || !TribeMedic.IsWounded(patient)) return Reject("Heal", "there is nobody to heal");
+        if (!Reachable(patient.transform.position, out var destination, out string reason)) return Reject("Heal", reason);
+        Begin(Order.Heal);
+        Patient = patient;
+        WalkTo(destination);
+        return true;
+    }
+
     /// <summary>Walks to the dungeon master, the cargo is unloaded there.</summary>
     public bool TryReturn()
     {
@@ -310,12 +347,18 @@ public class SquadOrderRunner : MonoBehaviour
         return true;
     }
 
-    /// <summary>A wounded fighter goes home by itself.</summary>
+    /// <summary>A wounded fighter goes home by itself, or to the camp of the round when it is nearer.</summary>
     /// <param name="comesBack">When it is whole, see ComeBack. The automation gives a target instead.</param>
     public void LeaveWounded(bool comesBack)
     {
         Vector3? post = comesBack ? _leftPost ?? _post : (Vector3?)null; // called home twice, it still remembers the first place
-        IsAutomatic = TryReturn();
+        if (TryGetCamp(out Vector3 camp))
+        {
+            Begin(Order.Return);
+            WalkTo(camp);
+            IsAutomatic = true;
+        }
+        else IsAutomatic = TryReturn();
         _leftPost = post;
     }
 
@@ -391,6 +434,8 @@ public class SquadOrderRunner : MonoBehaviour
         _unloading = IsInPlace = HasLooked = false;
         Table = null;
         Side = 0;
+        Patient = null;
+        Find = null;
     }
 
     private void OnDisable() => CancelOrder();
@@ -422,8 +467,13 @@ public class SquadOrderRunner : MonoBehaviour
                 break;
             case Order.Move:
             case Order.Return:
-                // An order of the player is carried out without stopping for enemies, that is how the tribe retreats.
-                if ((!_onItsOwn || !LookForEnemy()) && !KeepWalking()) CancelOrder();
+                // An order of the player is carried out without stopping for enemies, that is how the tribe retreats. A scout sent to a find sees them, as on its way into the fog.
+                bool collects = Current == Order.Move && IsAutomatic; // the automation walks nobody anywhere else
+                if ((!(_onItsOwn || Find) || IsHidden || !LookForEnemy()) && !(KeepWalking() && (!collects || Find)))
+                {
+                    CancelOrder();
+                    if (collects) Automation.SendHome(this);
+                }
                 break;
             case Order.Gather:
                 if (!LookForEnemy()) UpdateGathering();
@@ -434,6 +484,9 @@ public class SquadOrderRunner : MonoBehaviour
             case Order.Work:
             case Order.Inspect:
                 if (!LookForEnemy()) UpdateStanding();
+                break;
+            case Order.Heal:
+                UpdateHealing();
                 break;
             case Order.Attack:
                 UpdateAttack();
@@ -519,6 +572,56 @@ public class SquadOrderRunner : MonoBehaviour
         return Reachable(side, out place, out _) && Vector3.Distance(side, place) <= WaypointRadius;
     }
 
+    // ===== Medics: come to the wounded and follow them =====
+
+    private void UpdateHealing()
+    {
+        if (!Patient || !TribeMedic.IsWounded(Patient) || RoundManager.Instance.IsAtBase(Patient))
+        {
+            EndHealing();
+            return;
+        }
+
+        // It starts no fights here, but a group that runs away does it from here too.
+        if (Time.time >= _nextLook)
+        {
+            _nextLook = Time.time + ThinkInterval;
+            if (FindEnemy() && Automation.TryRetreat(this)) return;
+        }
+
+        float away = Vector3.ProjectOnPlane(Patient.transform.position - transform.position, Vector3.up).magnitude;
+        if (away < (IsInPlace ? FollowRadius : BesideRadius))
+        {
+            if (IsInPlace) return;
+            StopPath();
+            _movement.StopMovementInstantly();
+            IsInPlace = true;
+            return;
+        }
+
+        bool isStuck = !IsInPlace && !KeepWalking() && DistanceLeft > CrowdedRadius;
+        if (!isStuck && Time.time < _nextThink) return;
+        _nextThink = Time.time + ThinkInterval;
+        if (isStuck || !Reachable(Patient.transform.position, out Vector3 destination, out _))
+        {
+            EndHealing();
+            return;
+        }
+
+        if (IsInPlace) WalkTo(destination);
+        else
+        {
+            _destination = destination; // not WalkTo: the time without a step goes on
+            SetPath();
+        }
+    }
+
+    private void EndHealing()
+    {
+        CancelOrder();
+        Automation.SendHome(this);
+    }
+
     // ===== Walking =====
 
     private bool Reachable(Vector3 point, out Vector3 destination, out string reason)
@@ -568,6 +671,16 @@ public class SquadOrderRunner : MonoBehaviour
         Vector3 toMaster = Vector3.ProjectOnPlane(master.transform.position - transform.position, Vector3.up).normalized;
         float shift = Mathf.Abs(GetInstanceID() / 2) % 9 - 4;
         return Reachable(master.FeedingPoint(transform.position + Vector3.Cross(Vector3.up, toMaster) * shift), out destination, out reason);
+    }
+
+    /// <summary>A place at the camp of the round, when it is open and nearer on foot than the dungeon master. Never on the way home: the camp does not close a round.</summary>
+    private bool TryGetCamp(out Vector3 place)
+    {
+        place = default;
+        if (!RoundCamp.Current || !Automation.IsRunning) return false;
+        place = RoundCamp.Current.FeedingPoint(transform.position);
+        float home = TryGetFeedingPoint(out Vector3 master, out _) ? WayTo(master) : float.PositiveInfinity;
+        return WayTo(place) < home;
     }
 
     private void WalkTo(Vector3 destination)
@@ -674,7 +787,7 @@ public class SquadOrderRunner : MonoBehaviour
 
         if (_unloading)
         {
-            // CharacterGatherer unloads by itself as soon as the dungeon master is near.
+            // CharacterGatherer unloads by itself as soon as the dungeon master or the camp is near.
             if (gatherer.Cargo > 0)
             {
                 if (!KeepWalking() && Time.time >= _nextThink) Unload();
@@ -715,7 +828,7 @@ public class SquadOrderRunner : MonoBehaviour
     private void Unload()
     {
         _nextThink = Time.time + 1f;
-        _unloading = TryGetFeedingPoint(out var point, out _);
+        _unloading = TryGetCamp(out Vector3 point) || TryGetFeedingPoint(out point, out _);
         if (_unloading) WalkTo(point);
     }
 
@@ -741,12 +854,31 @@ public class SquadOrderRunner : MonoBehaviour
 
     // ===== Fighting =====
 
-    /// <summary>Damage is set per unit, the weapon prefab is shared by everyone.</summary>
+    /// <summary>Metres to the enemy it can hit.</summary>
+    public float AttackRange => _attackRange;
+
+    /// <summary>How many times more often it hits than its weapon does. The weapon holds the unit in place between blows, that time changes too.</summary>
+    public float Pace
+    {
+        get => _pace;
+        set
+        {
+            _pace = value;
+            TuneWeapon();
+        }
+    }
+
+    /// <summary>Damage and pace are set per unit, the weapon prefab is shared by everyone.</summary>
     private void TuneWeapon()
     {
-        _tunedWeapon = _weapon ? _weapon.CurrentWeapon : null;
-        if (!_tunedWeapon) return;
-        var hit = _tunedWeapon.GetComponentInChildren<DamageOnTouch>(true);
+        Weapon weapon = _weapon ? _weapon.CurrentWeapon : null;
+        if (weapon && weapon != _tunedWeapon) _weaponPeriod = weapon.TimeBetweenUses;
+        _tunedWeapon = weapon;
+        if (!weapon) return;
+        weapon.TimeBetweenUses = _weaponPeriod / _pace;
+        var hit = weapon.GetComponentInChildren<DamageOnTouch>(true);
+        _shoots = !hit;
+        if (_shoots) return; // it asks for the damage itself
         hit.MinDamageCaused = hit.MaxDamageCaused = _damage;
         hit.TargetLayerMask = EnemyMask;
     }
@@ -792,7 +924,8 @@ public class SquadOrderRunner : MonoBehaviour
         !enemy || !enemy.isActiveAndEnabled || enemy.CurrentHealth <= 0 || (enemy.TryGetComponent(out SquadOrderRunner runner) && runner.IsHidden);
 
     private bool IsInReach(Health enemy) =>
-        !IsGone(enemy) && Vector3.ProjectOnPlane(enemy.transform.position - transform.position, Vector3.up).sqrMagnitude <= AttackRange * AttackRange;
+        !IsGone(enemy) && Vector3.ProjectOnPlane(enemy.transform.position - transform.position, Vector3.up).sqrMagnitude <= _attackRange * _attackRange
+        && !(_shoots && Physics.Linecast(transform.position, enemy.transform.position, WallMask));
 
     private void UpdateAttack()
     {
@@ -806,7 +939,7 @@ public class SquadOrderRunner : MonoBehaviour
         Health victim = Victim;
         var direction = victim.transform.position - transform.position;
         direction.y = 0;
-        if (direction.sqrMagnitude <= AttackRange * AttackRange)
+        if (IsInReach(victim))
         {
             if (victim == _enemy) _progressTime = Time.time;
             StopPath();
@@ -820,10 +953,11 @@ public class SquadOrderRunner : MonoBehaviour
             HasMoved();
             _blocker = Time.time - _progressTime > BlockedTime ? FindEnemy() : null;
             if (_blocker && Automation.TryTurnBack(this)) return;
-            // Every unit has its own place around the enemy, otherwise they all stand in one point.
+            // Every unit has its own place around the enemy, otherwise they all stand in one point. One that shoots goes straight:
+            // it stops as soon as it sees the enemy, and a place near a wall may be on the other side of it.
             float angle = Mathf.Abs(GetInstanceID() / 2) * 2.4f;
-            Vector3 place = _enemy.transform.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (AttackRange * 0.6f);
-            if (Reachable(direction.magnitude < 4f ? place : _enemy.transform.position, out _destination, out _)) SetPath();
+            Vector3 place = _enemy.transform.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (MeleeRange * 0.6f);
+            if (Reachable(direction.magnitude < 4f && !_shoots ? place : _enemy.transform.position, out _destination, out _)) SetPath();
             else EndFight();
         }
     }

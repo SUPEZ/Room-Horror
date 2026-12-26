@@ -27,7 +27,7 @@ public class ScholarTables : MonoBehaviour
     public IReadOnlyList<BaseBuilding> Standing => _standing;
 
     /// <summary>Lets the player choose the place, the click pays.</summary>
-    public BuilderMode.Plan Plan => new BuilderMode.Plan { Title = TitleOf(false), Prefab = _small, Build = TryBuild };
+    public BuilderMode.Plan Plan => new BuilderMode.Plan { Title = TitleOf(false), Machine = MachineType.ScholarTable, Prefab = _small, Build = TryBuild };
 
     private void Awake() => Current = this;
 
@@ -85,7 +85,7 @@ public class ScholarTables : MonoBehaviour
         }
 
         SaveSlot.Current.Tables = _standing.Select(table => new SaveSlot.StoredTable { Cell = table.Cell, IsBig = IsBig(table) }).ToList();
-        RoundManager.Instance.SaveProgress();
+        DungeonMaster.Current.ApplyMachines(); // a table is a neighbour of machines; it saves too
     }
 
     /// <param name="step">From the south-west table of the square.</param>

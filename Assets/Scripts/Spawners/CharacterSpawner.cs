@@ -211,20 +211,26 @@ public class CharacterSpawner : MonoBehaviour
     // ===== Stats of a role with the bonuses of upgrades and machines =====
 
     public static int HealthOf(RoleSpawnDefinition role) =>
-        Mathf.RoundToInt(role.Health + Upgrades.Of(UpgradeType.DenseCardboard) + DungeonMaster.BonusOf(MachineType.Laminator));
+        Mathf.RoundToInt((role.Health + Upgrades.Of(UpgradeType.DenseCardboard) + DungeonMaster.BonusOf(MachineType.Laminator))
+            * SoulUpgrades.FactorOf(SoulUpgradeType.Health) * RoundManager.FactorOf(AltarGifts.ThickCardboard));
 
-    /// <summary>Damage of one hit.</summary>
-    public static int DamageOf(RoleSpawnDefinition role)
+    /// <summary>Damage of one hit, with one decimal: whole numbers would hide the first levels of a small bonus.</summary>
+    public static float DamageOf(RoleSpawnDefinition role)
     {
         float training = role.Role == CharacterRoleType.Warrior ? Upgrades.Of(UpgradeType.WarriorTraining) : 0f;
-        return Mathf.RoundToInt(role.Damage * (1f + (training + DungeonMaster.BonusOf(MachineType.Grinder)) / 100f));
+        return Mathf.Round(role.Damage * (1f + (training + DungeonMaster.BonusOf(MachineType.Grinder)) / 100f)
+            * SoulUpgrades.FactorOf(SoulUpgradeType.Damage) * RoundManager.FactorOf(AltarGifts.Fury) * 10f) / 10f;
     }
 
-    public static float SpeedOf(RoleSpawnDefinition role) => role.WalkSpeed * Pace;
+    // A unit that walks faster runs past the turns of a corridor.
+    private const float MaxWalkSpeed = 16f;
 
-    private static float Pace => 1f + Upgrades.Of(UpgradeType.LightSoles) / 100f;
+    public static float SpeedOf(RoleSpawnDefinition role) => Mathf.Min(MaxWalkSpeed, role.WalkSpeed * Pace);
 
-    /// <summary>Called again after a machine is bought or an upgrade is learnt.</summary>
+    private static float Pace => (1f + Upgrades.Of(UpgradeType.LightSoles) / 100f)
+        * SoulUpgrades.FactorOf(SoulUpgradeType.Speed) * RoundManager.FactorOf(AltarGifts.QuickFeet);
+
+    /// <summary>Called again after anything that changes the stats: machines, upgrades, souls, gifts.</summary>
     public void ApplyStats(CharacterRoleProfile unit)
     {
         RoleSpawnDefinition role = GetRole(unit.Role);
@@ -239,14 +245,16 @@ public class CharacterSpawner : MonoBehaviour
         if (unit.Gatherer != null)
         {
             unit.Gatherer.ExtraCapacity = Mathf.RoundToInt(Upgrades.Of(UpgradeType.StrongHands) + DungeonMaster.BonusOf(MachineType.Press));
-            unit.Gatherer.WorkSpeed = 1f + (Upgrades.Of(UpgradeType.QuickHands) + DungeonMaster.BonusOf(MachineType.Conveyor)) / 100f;
+            unit.Gatherer.WorkSpeed = (1f + (Upgrades.Of(UpgradeType.QuickHands) + DungeonMaster.BonusOf(MachineType.Conveyor)) / 100f)
+                * SoulUpgrades.FactorOf(SoulUpgradeType.Gathering) * RoundManager.FactorOf(AltarGifts.QuickFeet);
         }
 
         Health health = unit.Character.CharacterHealth;
         float maximum = HealthOf(role);
         float current = health.CurrentHealth + maximum - health.MaximumHealth;
         health.InitialHealth = health.MaximumHealth = maximum;
-        if (health.CurrentHealth > 0f) health.SetHealth(current); // the dying must not come back to life
+        // The dying must not come back to life, and the living must not die when a gift or a bonus is gone.
+        if (health.CurrentHealth > 0f) health.SetHealth(Mathf.Max(1f, current));
     }
 
     protected virtual void EnsureWorkerComponents(GameObject spawnedObject, Character character)

@@ -9,6 +9,7 @@ using Random = UnityEngine.Random;
 public class Lamp : MonoBehaviour
 {
     private const float BrokenLevel = 0.08f;
+    private const float BrokenTube = 0.15f; // alpha
 
     [SerializeField] private Light _light;
     [SerializeField, Tooltip("Holds the sprites, turns to the camera")] private GameObject _picture;
@@ -21,6 +22,7 @@ public class Lamp : MonoBehaviour
     private float _nextBlink;
     private int _blinksLeft;
     private bool _dark;
+    private bool _isDead;
 
     private void Awake()
     {
@@ -31,17 +33,23 @@ public class Lamp : MonoBehaviour
     // A lamp lights up when the fog leaves it, like any old tube: with a few blinks.
     private void OnEnable() => StartBlinking(Random.Range(2, 5));
 
-    public void Setup(Color colour, bool faulty)
+    /// <param name="isDead">Hangs there and never shines.</param>
+    public void Setup(Color colour, bool faulty, bool isDead = false)
     {
         _light.color = colour;
-        _tube.color = Color.Lerp(Color.white, colour, 0.6f);
+        Color tube = Color.Lerp(Color.white, colour, 0.6f);
+        if (isDead) tube.a = BrokenTube;
+        _tube.color = tube;
         _faulty = faulty;
+        _isDead = isDead;
+        _light.enabled = !isDead; // not a zero intensity: a dead lamp takes no place among the lights and the shadows
     }
 
     private void LateUpdate()
     {
         if (_onWall && Camera.main != null)
             _picture.SetActive(Vector3.Dot(Camera.main.transform.forward, transform.forward) > -0.35f);
+        if (_isDead) return;
 
         if (Time.time >= _nextBlink)
         {
@@ -55,7 +63,7 @@ public class Lamp : MonoBehaviour
         float level = _dark ? BrokenLevel : 0.92f + 0.16f * Mathf.PerlinNoise(_phase, Time.time * 2.5f);
         _light.intensity = _intensity * level;
         Color tube = _tube.color;
-        tube.a = _dark ? 0.15f : 1f;
+        tube.a = _dark ? BrokenTube : 1f;
         _tube.color = tube;
     }
 

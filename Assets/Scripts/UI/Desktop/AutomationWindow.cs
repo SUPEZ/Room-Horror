@@ -26,10 +26,13 @@ public sealed class AutomationWindow : MonoBehaviour
     private static readonly string[] States =
     {
         "ждут: {0}", "идут: {0}", "собирают: {0}", "дерутся: {0}", "возвращаются: {0}", "разведывают: {0}", "у стола: {0}", "осматривают стены: {0}",
+        "лечат: {0}",
         "ранены: {0}", "под управлением: {0}"
     };
 
     [SerializeField, Tooltip("In the order of Automation.Switches")] private Row[] _rows;
+    [SerializeField, Tooltip("What the rounds that go on by themselves have brought")] private TMP_Text _summary;
+    [SerializeField, Tooltip("Line above the summary")] private GameObject _separator;
 
     private float _nextRefresh;
 
@@ -57,13 +60,48 @@ public sealed class AutomationWindow : MonoBehaviour
             row.Toggle.interactable = isLearnt;
             row.Toggle.SetIsOnWithoutNotify(Automation.IsOn(type));
             row.Name.color = row.Status.color = isLearnt ? Color.black : Disabled;
-            row.Status.text = isLearnt ? Describe(Automation.UnitsOf(type).ToList()) : Loc.T("изучите в дереве улучшений");
+            row.Status.text = !isLearnt ? Loc.T("изучите в дереве улучшений")
+                : type == UpgradeType.AutoRound ? DescribeRounds() : Describe(Automation.UnitsOf(type).ToList());
+        }
+
+        AutoRounds.Tally since = AutoRounds.Since;
+        bool hasSummary = AutoRounds.IsOn || since.Rounds > 0 || since.Finds > 0 || since.Lost > 0;
+        _separator.SetActive(hasSummary);
+        _summary.text = hasSummary ? Summary(since) : "";
+    }
+
+    /// <summary>Why the rounds do not go on, or what happens now.</summary>
+    private static string DescribeRounds()
+    {
+        if (AutoRounds.Obstacle != null) return Loc.T(AutoRounds.Obstacle);
+        if (!AutoRounds.IsOn) return Loc.T("кон начинаете вы");
+        int? seconds = AutoRounds.SecondsLeft;
+        switch (RoundManager.Instance.State)
+        {
+            case RoundManager.RoundState.AtBase: return seconds.HasValue ? Loc.F("следующий кон через {0} с", seconds.Value) : Loc.T("племя на базе");
+            case RoundManager.RoundState.Running: return seconds.HasValue ? Loc.F("племя пойдёт домой через {0} с", seconds.Value) : Loc.T("кон идёт");
+            case RoundManager.RoundState.Returning: return Loc.T("племя возвращается");
+            default: return Loc.T("Строим...");
         }
     }
 
+    public static string Summary(AutoRounds.Tally since)
+    {
+        string brought = since.Resources.Cardboard + since.Resources.Iron + since.Resources.Circuits > 0 ? since.Resources.ToString() : "";
+        if (since.Souls > 0) brought += (brought == "" ? "" : ", ") + Loc.F("душ: {0}", since.Souls);
+        return Loc.F("Конов: {0}, находок: {1}, погибло: {2}", since.Rounds, since.Finds, since.Lost) + "\n" +
+               Loc.F("Пришло: {0}", brought == "" ? Loc.T("ничего") : brought);
+    }
+
     /// <summary>The caption of the switch in this window, in Russian, the key for Loc.</summary>
-    public static string NameOf(UpgradeType type) => type == UpgradeType.AutoGather ? "Рабочие собирают сами"
-        : type == UpgradeType.AutoFight ? "Воины бьют сами" : "Разведчики разведывают сами";
+    public static string NameOf(UpgradeType type) => type switch
+    {
+        UpgradeType.AutoGather => "Рабочие собирают сами",
+        UpgradeType.AutoFight => "Воины бьют сами",
+        UpgradeType.AutoHeal => "Клейщики лечат сами",
+        UpgradeType.AutoRound => "Коны идут сами",
+        _ => "Разведчики разведывают сами"
+    };
 
     /// <summary>What these units do now.</summary>
     /// <param name="waiting">Told instead of «ждут» when the reason is known, with {0} for their number.</param>

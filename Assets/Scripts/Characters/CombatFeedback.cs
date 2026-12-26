@@ -39,6 +39,7 @@ public class CombatFeedback : MonoBehaviour
 
     private void ShowHit()
     {
+        if (_health.LastDamage <= 0f) return; // a shield has taken the blow and answers itself
         _hitTime = Time.time;
         if (_health.CurrentHealth > 0)
             Sound.Play(gameObject.layer == SquadOrderRunner.HostileLayer ? SoundId.EnemyHurt : SoundId.TribeHurt, transform.position);

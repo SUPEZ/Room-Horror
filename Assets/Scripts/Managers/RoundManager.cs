@@ -37,9 +37,8 @@ public class RoundManager : MMSingleton<RoundManager>
 
     [SerializeField] private StagedDungeonGenerationManager _generator;
     [SerializeField] private CharacterSpawner _spawner;
-    [SerializeField] private GameObject _enemyPrefab;
     [SerializeField] private GameObject _bossPrefab;
-    [SerializeField, Min(0f), Tooltip("A wounded tribesman at the base gets so much every second, a medic heals on top of it")] private float _healingAtBase = 1f;
+    [SerializeField, Min(0f), Tooltip("A wounded tribesman at the base or at the camp gets so much every second, a medic heals on top of it")] private float _healingAtBase = 1f;
 
     // The slot this scene was restored from. Null until the saved tribe has appeared: an empty scene must not replace it.
     private SaveSlot _slot;
@@ -62,6 +61,10 @@ public class RoundManager : MMSingleton<RoundManager>
     /// <summary>Null without a round and in a loaded round whose boss is already dead.</summary>
     public Health Boss { get; private set; }
     public bool BossIsDead { get; private set; }
+    /// <summary>What the player has made harder in the current round.</summary>
+    public RoundConditions Conditions { get; private set; }
+    /// <summary>What the altars of the current round have given.</summary>
+    public AltarGifts Gifts { get; private set; }
     /// <summary>Living enemies of the round, the boss too. Those asleep in the fog are not active.</summary>
     public IEnumerable<Health> Enemies => _enemies.Where(enemy => enemy && enemy.CurrentHealth > 0);
     public int EnemiesLeft => Enemies.Count();
@@ -74,7 +77,7 @@ public class RoundManager : MMSingleton<RoundManager>
     private void HealAtBase()
     {
         foreach (CharacterRoleProfile unit in Tribe)
-            if (TribeMedic.IsWounded(unit) && IsAtBase(unit)) unit.Character.CharacterHealth.ReceiveHealth(_healingAtBase, gameObject);
+            if (TribeMedic.IsWounded(unit) && (IsAtBase(unit) || State == RoundState.Running && RoundCamp.IsAt(unit.transform.position))) unit.Character.CharacterHealth.ReceiveHealth(_healingAtBase, gameObject);
     }
 
     // ===== Difficulty: the distance decides everything =====
@@ -83,32 +86,96 @@ public class RoundManager : MMSingleton<RoundManager>
     public static string DifficultyName(int distance) =>
         distance < 40 ? "лёгкая" : distance < 75 ? "средняя" : distance < 115 ? "сложная" : "кошмар";
 
-    public static int EnemiesPerRoom(int distance) => 1 + distance / 45;
+    public static int EnemiesPerRoom(int distance, RoundConditions conditions = RoundConditions.None) =>
+        (1 + distance / 45) * ((conditions & RoundConditions.Crowd) != 0 ? 2 : 1);
 
     /// <summary>Multiplier of health and damage of all enemies.</summary>
     public static float EnemyStrength(int distance) => 1f + 0.012f * (distance - RoundLayout.MinLength);
 
     /// <summary>For the dead boss. Better materials come from far away only.</summary>
-    public static Price BossReward(int distance, RoundPerks perks) =>
-        new Price(distance * 4, distance >= 30 ? distance / 2 : 0, distance >= 60 ? distance / 5 : 0) * ((perks & RoundPerks.RichBoss) != 0 ? 2f : 1f);
+    public static Price BossReward(int distance, RoundPerks perks, RoundConditions conditions = RoundConditions.None) =>
+        new Price(distance * 4, distance >= 30 ? distance / 2 : 0, distance >= 60 ? distance / 5 : 0)
+        * (((perks & RoundPerks.RichBoss) != 0 ? 2f : 1f) * (1f + RewardOf(conditions) / 100f));
 
     /// <summary>For the boss of the current round.</summary>
-    public Price Reward => BossReward(Distance, _generator.Perks);
+    public Price Reward => BossReward(Distance, _generator.Perks, Conditions) * FactorOf(AltarGifts.Bounty);
+
+    /// <summary>Percent these conditions add to the reward for the boss.</summary>
+    public static int RewardOf(RoundConditions conditions) => ((conditions & RoundConditions.Dark) != 0 ? 30 : 0)
+        + ((conditions & RoundConditions.Crowd) != 0 ? 60 : 0) + ((conditions & RoundConditions.AngryBoss) != 0 ? 40 : 0);
+
+    /// <summary>Souls of the boss: its own one and what the conditions add.</summary>
+    public static int BossSouls(int distance, RoundConditions conditions)
+    {
+        int souls = 1;
+        for (int left = (int)conditions; left != 0; left &= left - 1) souls += distance / 10;
+        return souls;
+    }
+
+    /// <summary>Conditions can be chosen after the first dead boss.</summary>
+    public static bool KnowsConditions => SaveSlot.Current.RoundsWon > 0;
+
+    /// <summary>Is the current round harder in this way?</summary>
+    public static bool Has(RoundConditions condition) => HasInstance && (Instance.Conditions & condition) != 0;
+
+    /// <summary>Kinds of enemies a round of this distance can have, the plain crate first.</summary>
+    public IEnumerable<EnemyKind> KindsAt(int distance) => _generator.GetComponent<RoundContents>().KindsAt(distance);
+
+    // ===== Gifts of the altars =====
+
+    /// <summary>Percent a gift adds.</summary>
+    public static int BonusOf(AltarGifts gift) => gift == AltarGifts.QuickFeet ? 40 : 50;
+
+    /// <summary>What to multiply by now, 1 without the gift.</summary>
+    public static float FactorOf(AltarGifts gift) => HasInstance && (Instance.Gifts & gift) != 0 ? 1f + BonusOf(gift) / 100f : 1f;
+
+    /// <summary>The altar has got its souls: the gift works at once, until the end of the round.</summary>
+    public void AddGift(AltarGifts gift)
+    {
+        Gifts |= gift;
+        foreach (CharacterRoleProfile unit in Tribe) _spawner.ApplyStats(unit);
+        SaveProgress();
+    }
+
+    /// <summary>The boss calls for help. A loaded round has no helpers: its boss is whole again and calls the next ones.</summary>
+    public void CallHelpers(EnemyKind kind, int count)
+    {
+        if (State != RoundState.Running && State != RoundState.Returning) return;
+
+        RoundLayout.Room lair = _generator.Layout.Rooms.Find(room => room.Kind == RoundLayout.RoomKind.Boss);
+        // Nobody of them was killed before loading, their numbers in the slot belong to the helpers of that time.
+        for (; count > 0; count--) SpawnEnemy(kind.gameObject, RandomPlace(lair), EnemyStrength(Distance), new List<int>());
+    }
 
     // ===== Player's decisions =====
 
-    public bool StartRound(int distance, StagedDungeonGenerationManager.CorridorSide exit)
+    /// <summary>Distance, exit and conditions the player has left in the round window. Distance 0: nothing has been chosen yet.</summary>
+    public SaveSlot.RoundChoice Choice
+    {
+        get => SaveSlot.Current.NextRound;
+        set
+        {
+            if (Choice.Equals(value)) return;
+            SaveSlot.Current.NextRound = value;
+            SaveSoon();
+        }
+    }
+
+    public bool StartRound(int distance, StagedDungeonGenerationManager.CorridorSide exit, RoundConditions conditions = RoundConditions.None)
     {
         if (State != RoundState.AtBase || Tribe.Count == 0) return false;
 
-        Prepare(distance, exit);
+        Prepare(distance, exit, KnowsConditions ? conditions : RoundConditions.None, AltarGifts.None);
+        Choice = new SaveSlot.RoundChoice { Distance = distance, Exit = exit, Conditions = conditions };
         _generator.BuildRound();
         SetState(RoundState.Building);
         return true;
     }
 
-    private void Prepare(int distance, StagedDungeonGenerationManager.CorridorSide exit)
+    private void Prepare(int distance, StagedDungeonGenerationManager.CorridorSide exit, RoundConditions conditions, AltarGifts gifts)
     {
+        Conditions = conditions;
+        Gifts = gifts;
         _generator.DistanceToBoss = distance;
         _generator.SelectedCorridorSide = exit;
         Distance = _generator.DistanceToBoss;
@@ -200,11 +267,14 @@ public class RoundManager : MMSingleton<RoundManager>
             Exit = _generator.SelectedCorridorSide,
             Seed = _generator.Seed,
             Perks = _generator.Perks,
+            Conditions = Conditions,
+            Gifts = Gifts,
             Plan = PrintOf(_generator.Layout),
             IsReturning = State == RoundState.Returning,
             Open = FogOfWar.Current.Seen.ToList(),
             Killed = Enumerable.Range(0, _enemies.Count).Where(i => !_enemies[i] || _enemies[i].CurrentHealth <= 0).ToList(),
             Taken = contents.Taken,
+            Deals = contents.Deals,
             Left = contents.Left,
             Places = living.Select(unit => unit.transform.position).ToList(),
             Healths = living.Select(unit => Mathf.CeilToInt(unit.Character.CharacterHealth.CurrentHealth)).ToList(),
@@ -215,7 +285,7 @@ public class RoundManager : MMSingleton<RoundManager>
     /// <summary>A number that changes with everything the stored round refers to by index: rooms, cells, the count of enemies.</summary>
     private int PrintOf(RoundLayout layout)
     {
-        int print = EnemiesPerRoom(Distance);
+        int print = EnemiesPerRoom(Distance, Conditions);
         void Add(Vector2Int pair) => print = (print * 31 + pair.x) * 31 + pair.y;
 
         foreach (Vector2Int cell in layout.Corridor) Add(cell);
@@ -261,7 +331,7 @@ public class RoundManager : MMSingleton<RoundManager>
                     SaveSlot.StoredRound round = SaveSlot.Current.Round;
                     if (round.Distance > 0)
                     {
-                        Prepare(round.Distance, round.Exit);
+                        Prepare(round.Distance, round.Exit, round.Conditions, round.Gifts); // before the tribe appears: the gifts change it
                         _generator.RebuildRound(round.Seed, round.Perks);
                         SetState(RoundState.Building);
                         break;
@@ -284,7 +354,11 @@ public class RoundManager : MMSingleton<RoundManager>
                 else if (_generator.State == StagedDungeonGenerationManager.GenerationState.Failed)
                 {
                     if (_slot == null) DropStoredRound();
-                    else SetState(RoundState.AtBase);
+                    else
+                    {
+                        EndConditions();
+                        SetState(RoundState.AtBase);
+                    }
                 }
                 break;
 
@@ -353,6 +427,7 @@ public class RoundManager : MMSingleton<RoundManager>
 
         // The engine ends the level when a directly controlled unit dies. Here one death is only a loss, the round decides about the end.
         if (LevelManager.HasInstance) LevelManager.Instance.enabled = false;
+        Upgrades.Current.StudyWhileClosed();
     }
 
     /// <summary>The stored round cannot be built as it was. The tribe is at the base, only the round is lost.</summary>
@@ -360,6 +435,7 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         Debug.LogWarning($"[RoundManager] The unfinished round of slot {SaveSlot.CurrentIndex + 1} cannot be built again, it is closed. The tribe is at the base.", this);
         SaveSlot.Current.Round = new SaveSlot.StoredRound();
+        EndConditions();
         RestoreTribe();
         _generator.RemoveRound();
         SetState(RoundState.Loading);
@@ -383,36 +459,49 @@ public class RoundManager : MMSingleton<RoundManager>
         if (!isLoaded && mapped > 0) FogOfWar.Current.Look(layout.Path[0], mapped - 1); // the first cell is one step from the door
         _openRooms = OpenRooms; // rooms of a loaded round are already counted, rooms of the old map were not opened by the tribe
 
+        var contents = _generator.GetComponent<RoundContents>();
+        if (!contents.KindsAt(Distance).Any()) Debug.LogError("[RoundManager] The list of enemies in RoundContents is empty, only the boss is in this round.", contents);
+
         var guards = new Dictionary<int, List<Health>>();
         float strength = EnemyStrength(Distance);
+        int perRoom = EnemiesPerRoom(Distance, Conditions);
+        int perAmbush = Mathf.Max(1, EnemiesPerRoom(Distance) - 1) * (Has(RoundConditions.Crowd) ? 2 : 1);
+        float toughness = (1f + _generator.PerkValue(RoundPerks.RichBoss, UpgradeType.RichBoss) / 100f) * (Has(RoundConditions.AngryBoss) ? 1.5f : 1f);
+
+        // The kind is chosen after the place: enemies stand where they stood before there were kinds.
+        Health SpawnGuard(Vector3 place)
+        {
+            EnemyKind kind = contents.ChooseKind(Distance);
+            return SpawnEnemy(kind ? kind.gameObject : null, place, strength, stored.Killed);
+        }
+
         IEnumerator FillRooms()
         {
             for (int i = 0; i < layout.Rooms.Count; i++)
             {
                 RoundLayout.Room room = layout.Rooms[i];
-                if (room.Kind == RoundLayout.RoomKind.Boss) Boss = SpawnEnemy(_bossPrefab, _generator.CellToWorld(room.Center), strength, stored.Killed,
-                    1f + _generator.PerkValue(RoundPerks.RichBoss, UpgradeType.RichBoss) / 100f);
+                if (room.Kind == RoundLayout.RoomKind.Boss) Boss = SpawnEnemy(_bossPrefab, _generator.CellToWorld(room.Center), strength, stored.Killed, toughness);
                 if (!room.IsGuarded) continue;
 
                 guards[i] = new List<Health>();
-                for (int n = 0; n < EnemiesPerRoom(Distance); n++)
+                for (int n = 0; n < perRoom; n++)
                 {
                     Random.InitState(_generator.Seed + _enemies.Count); // every enemy on its own: a dead one must not move the others
-                    guards[i].Add(SpawnEnemy(_enemyPrefab, RandomPlace(room), strength, stored.Killed));
+                    guards[i].Add(SpawnGuard(RandomPlace(room)));
                     yield return null;
                 }
             }
 
             foreach (Vector2Int cell in layout.Ambushes)
-                for (int n = 0; n < Mathf.Max(1, EnemiesPerRoom(Distance) - 1); n++)
+                for (int n = 0; n < perAmbush; n++)
                 {
                     Random.InitState(_generator.Seed + _enemies.Count);
-                    SpawnEnemy(_enemyPrefab, _generator.CellToWorld(cell) + new Vector3(Random.Range(-1f, 1f), 0f, Random.Range(-1f, 1f)), strength, stored.Killed);
+                    SpawnGuard(_generator.CellToWorld(cell) + new Vector3(Random.Range(-1f, 1f), 0f, Random.Range(-1f, 1f)));
                     yield return null;
                 }
 
-            IEnumerator contents = _generator.GetComponent<RoundContents>().Fill(stored, room => guards.TryGetValue(room, out List<Health> alive) && alive.Any(enemy => enemy && enemy.CurrentHealth > 0));
-            while (contents.MoveNext()) yield return null;
+            IEnumerator things = contents.Fill(stored, room => guards.TryGetValue(room, out List<Health> alive) && alive.Any(enemy => enemy && enemy.CurrentHealth > 0));
+            while (things.MoveNext()) yield return null;
         }
 
         for (IEnumerator filling = FillRooms();;)
@@ -472,7 +561,7 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         if (_slot == null) return;
         _slot.EnemiesKilled++;
-        CollectedResourcesManager.Instance.AddResource(ResourceType.Souls, 1);
+        CollectedResourcesManager.Instance.AddResource(ResourceType.Souls, enemy == Boss ? BossSouls(Distance, Conditions) : 1);
         // In one save with the death: a dead boss gives nothing after loading.
         if (enemy == Boss)
         {
@@ -490,14 +579,25 @@ public class RoundManager : MMSingleton<RoundManager>
     {
         if (State == RoundState.Returning) Sound.Play(SoundId.RoundClosed);
         _generator.RemoveRound();
-        // The wounded recover at home. Cargo is kept only in a round, so it goes to the stock with its end.
+        // Cargo is kept only in a round, so it goes to the stock with its end. The gifts still work for it.
+        foreach (CharacterRoleProfile unit in Tribe)
+            if (unit.Gatherer) unit.Gatherer.GiveCargo();
+        EndConditions();
+        // The wounded recover at home, to the health they have without the gifts.
         foreach (CharacterRoleProfile unit in Tribe)
         {
+            _spawner.ApplyStats(unit);
             unit.Character.CharacterHealth.ResetHealthToMaxHealth();
-            if (unit.Gatherer) unit.Gatherer.GiveCargo();
         }
         SetState(RoundState.Loading);
         SaveProgress();
+    }
+
+    /// <summary>Neither the conditions nor the gifts outlive their round.</summary>
+    private void EndConditions()
+    {
+        Conditions = RoundConditions.None;
+        Gifts = AltarGifts.None;
     }
 
     private void RewardForBoss()
@@ -517,11 +617,11 @@ public class RoundManager : MMSingleton<RoundManager>
         return position.x > Base.min.x && position.x < Base.max.x && position.z > Base.min.z && position.z < Base.max.z;
     }
 
-    /// <summary>Null when this enemy was already dead in the stored round, its number stays taken.</summary>
+    /// <summary>Null when this enemy was already dead in the stored round or there is no prefab, its number stays taken.</summary>
     /// <param name="toughness">Multiplies health only.</param>
     private Health SpawnEnemy(GameObject prefab, Vector3 place, float strength, List<int> killed, float toughness = 1f)
     {
-        if (killed.Contains(_enemies.Count))
+        if (!prefab || killed.Contains(_enemies.Count))
         {
             _enemies.Add(null);
             return null;

@@ -1,7 +1,8 @@
 using System;
+using GameResources;
 using UnityEngine;
 
-/// <summary>What the tribe finds in a round: a blueprint, a map, a captive. Somebody has to come close, a blueprint can also be clicked.</summary>
+/// <summary>What the tribe finds in a round: a blueprint, a map, a captive, a cache. Somebody has to come close, a blueprint can also be clicked.</summary>
 [AddComponentMenu("Room Horror/Rounds/Round Find")]
 public class RoundFind : MonoBehaviour
 {
@@ -12,7 +13,9 @@ public class RoundFind : MonoBehaviour
         /// <summary>The fog around goes away.</summary>
         Map,
         /// <summary>Joins the tribe for free when the guards are dead.</summary>
-        Captive
+        Captive,
+        /// <summary>Resources in a dead end.</summary>
+        Cache
     }
 
     private const float Reach = 1.6f;
@@ -30,6 +33,8 @@ public class RoundFind : MonoBehaviour
     public Kind Type => _kind;
     public CharacterRoleType Role { get; set; }
     public MachineType Machine { get; set; }
+    /// <summary>What lies in a cache. After taking: what the tribe has got, with the gift.</summary>
+    public Price Loot { get; set; }
     /// <summary>Guards of a captive are still alive.</summary>
     public Func<bool> IsGuarded { get; set; }
 
@@ -72,7 +77,7 @@ public class RoundFind : MonoBehaviour
 
         IsTaken = true; // before everything else: learning a blueprint already saves the round
         Sound.Play(SoundId.FindTaken); // before the scholarship and the message: they must yield to it
-        Upgrades.Current.StudyFind();
+        if (_kind != Kind.Cache) Upgrades.Current.StudyFind(); // there is nothing to learn from it
         switch (_kind)
         {
             case Kind.Blueprint:
@@ -83,6 +88,10 @@ public class RoundFind : MonoBehaviour
                 break;
             case Kind.Captive:
                 CharacterSpawner.Instance.SpawnCharacter(Role, transform.position);
+                break;
+            case Kind.Cache:
+                Loot *= RoundManager.FactorOf(AltarGifts.Bounty);
+                Loot.Give();
                 break;
         }
 

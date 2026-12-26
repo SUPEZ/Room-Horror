@@ -16,7 +16,9 @@ public enum RoundPerks
     QuietHalls = 16,
     RichBoss = 32,
     RichVeins = 64,
-    OldMap = 128
+    OldMap = 128,
+    /// <summary>A camp near the middle of a long round.</summary>
+    Camp = 256
 }
 
 /// <summary>
@@ -45,7 +47,9 @@ public sealed class RoundLayout
         /// <summary>A map on the floor opens the fog around.</summary>
         Map,
         /// <summary>A caged tribesman who joins the tribe, guarded.</summary>
-        Captive
+        Captive,
+        /// <summary>Heals like the base and takes cargo.</summary>
+        Camp
     }
 
     public readonly struct Room
@@ -149,9 +153,11 @@ public sealed class RoundLayout
         return IsDoorway(first, from, to) || IsDoorway(second, to, from);
     }
 
-    /// <summary>A resource that can lie so deep in the round, it may be another one the next time.</summary>
-    public ResourceType ResourceAt(Vector2Int cell) =>
-        ResourceAt(new System.Random(), _roomOf.TryGetValue(cell, out int room) ? Rooms[room].Depth : _depth.TryGetValue(cell, out int depth) ? depth : 0);
+    /// <summary>Cells to walk from the base door, 0 outside of the round.</summary>
+    public int DepthOf(Vector2Int cell) => _roomOf.TryGetValue(cell, out int room) ? Rooms[room].Depth : _depth.TryGetValue(cell, out int depth) ? depth : 0;
+
+    /// <summary>A resource that can lie so deep in the round. Without a seeded random it may be another one the next time.</summary>
+    public ResourceType ResourceAt(Vector2Int cell, System.Random random = null) => ResourceAt(random ?? new System.Random(), DepthOf(cell));
 
     private const int NoArea = -3, BaseArea = -2, CorridorArea = -1;
 
@@ -204,6 +210,7 @@ public sealed class RoundLayout
         if (Has(RoundPerks.ExtraStorage) && !TryAddBranch(random, RoomKind.Storage, ResourceType.None, SafeDepth, int.MaxValue)) return false;
         if (Has(RoundPerks.Captive) && !Rooms.Exists(room => room.Kind == RoomKind.Captive)
             && !TryAddBranch(random, RoomKind.Captive, ResourceType.None, SafeDepth, int.MaxValue)) return false;
+        if (Has(RoundPerks.Camp) && length >= 60 && !TryAddBranch(random, RoomKind.Camp, ResourceType.None, length * 2 / 5, length * 3 / 5)) return false;
         HangLamps(random);
         return true;
     }
@@ -281,15 +288,18 @@ public sealed class RoundLayout
     /// <summary>A side corridor with a room at its end.</summary>
     private bool TryAddBranch(System.Random random, RoomKind kind, ResourceType resource, int minDepth, int maxDepth)
     {
+        bool isCamp = kind == RoomKind.Camp;
         foreach (var parent in Junctions(random, minDepth, maxDepth))
         {
+            if (isCamp && !Path.Contains(parent)) continue; // it shortens the way for everyone, so it lies beside the main corridor
+
             var direction = Sideways(random, random.Next(2) == 0 ? Vector2Int.up : Vector2Int.right);
             for (int turn = 0; turn < 4; turn++, direction = new Vector2Int(direction.y, -direction.x))
             {
                 if (_occupied.Contains(parent + direction)) continue;
 
-                // The way to the first finds is short, the others may lie around a corner.
-                bool near = maxDepth <= SafeDepth + 2;
+                // The way to the first finds and to the camp is short, the others may lie around a corner.
+                bool near = isCamp || maxDepth <= SafeDepth + 2;
                 var passage = Line(parent, direction, random.Next(1, near ? 3 : 7));
                 var last = direction;
                 if (!near && passage.Count > 2 && random.Next(2) == 0)

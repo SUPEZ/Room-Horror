@@ -269,7 +269,7 @@ public static class RoundPlayCheck
         Price price = master.MachinePrice(MachineType.Grinder);
         int before = Cardboard;
         var warrior = Tribe.First(unit => unit.Role == CharacterRoleType.Warrior).GetComponent<SquadOrderRunner>();
-        int damage = warrior.Damage;
+        float damage = warrior.Damage;
         Require(!master.TryBuildMachine(MachineType.Grinder, BaseGrid.Size / 2) && Cardboard == before, "A machine must not stand on the dungeon master");
         Require(master.TryBuildMachine(MachineType.Grinder, FreeCell(2)) && Cardboard == before - price.Cardboard, "The grinder was not built for its price");
         Require(warrior.Damage > damage, "The grinder must raise the damage of the living tribe");

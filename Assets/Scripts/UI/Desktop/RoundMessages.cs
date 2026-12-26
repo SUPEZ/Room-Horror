@@ -28,11 +28,16 @@ public sealed class RoundMessages : MonoBehaviour
     private void ReportRound()
     {
         if (_rounds.BossIsDead && _rounds.Boss && !_victoryReported) // no boss: it was killed before the round was loaded
-            _messages.Show(new MessageBox.Message
-            {
-                Title = Loc.T("Босс повержен"),
-                Text = Loc.F("Награда: {0}. Верните племя на базу, чтобы закрыть кон.", _rounds.Reward)
-            });
+        {
+            if (AutoRounds.IsOn) Tell(Loc.F("Босс повержен: {0}", _rounds.Reward));
+            else
+                _messages.Show(new MessageBox.Message
+                {
+                    Title = Loc.T("Босс повержен"),
+                    Text = Loc.F("Награда: {0}. Верните племя на базу, чтобы закрыть кон.", _rounds.Reward)
+                });
+        }
+
         _victoryReported = _rounds.BossIsDead;
 
         bool lost = _rounds.State == RoundManager.RoundState.Lost;
@@ -46,8 +51,28 @@ public sealed class RoundMessages : MonoBehaviour
         _defeatReported = lost;
     }
 
+    // Nobody may be there to close a window while the rounds go on by themselves.
+    private static void Tell(string text) => CameraManager.Instance.GetComponent<ManipulatorMode>().Tell(text, 5f);
+
     private void ReportFind(RoundFind find)
     {
+        if (find.Type == RoundFind.Kind.Cache)
+        {
+            Tell(Loc.F("Тайник: {0}", find.Loot));
+            return;
+        }
+
+        if (AutoRounds.IsOn)
+        {
+            Tell(find.Type switch
+            {
+                RoundFind.Kind.Blueprint => Loc.F("Найден чертёж: {0}", Loc.T(DungeonMaster.Current.Machines[(int)find.Machine].Title)),
+                RoundFind.Kind.Captive => Loc.F("Пленник спасён: {0}", Loc.T(CharacterSpawner.Instance.GetRole(find.Role).Title).ToLower()),
+                _ => Loc.T("Карта: туман рассеялся")
+            });
+            return;
+        }
+
         switch (find.Type)
         {
             case RoundFind.Kind.Blueprint:

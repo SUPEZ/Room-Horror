@@ -19,19 +19,23 @@ public sealed class Automation : MonoBehaviour
     private const float SightMargin = 2f; // a worker stands beside the resource, not in it, and sees a body, not its centre
     private const float SameWall = 1.6f; // nearer than this a scientist already stands at it: the walls of one corridor cell are less than a metre apart, and it stops up to 0.7 m away from its own
     private const int WallTries = 5; // each asks for a way through the dungeon
+    private const int FindTries = 3; // a scout that cannot come close enough would go to the same find for ever, and the round would never end by itself
 
     /// <summary>Every switch is called after the node that gives it. In the order of the window.</summary>
-    public static readonly UpgradeType[] Switches = { UpgradeType.AutomationPanel, UpgradeType.AutoGather, UpgradeType.AutoFight };
+    public static readonly UpgradeType[] Switches = { UpgradeType.AutomationPanel, UpgradeType.AutoGather, UpgradeType.AutoFight, UpgradeType.AutoHeal, UpgradeType.AutoRound };
 
     [SerializeField, Min(0f), Tooltip("Nobody is sent to a resource or to a wall with a living enemy so close to it, an enemy sees as far")] private float _guardedRadius = 8f;
 
     private static Automation _current;
 
-    // What the tribe sees during one thought. The last three are null until somebody needs them.
+    private readonly Dictionary<RoundFind, int> _tries = new Dictionary<RoundFind, int>();
+
+    // What the tribe sees during one thought. All but the first are null until somebody needs them.
     private List<Health> _enemies;
     private List<Health> _awayFromBoss;
     private List<ResourceNode> _nodes;
     private List<Vector3> _walls;
+    private List<RoundFind> _finds;
 
     private static List<CharacterRoleProfile> Tribe => CharacterTaskManager.Instance.RegisteredCharacters;
 
@@ -53,6 +57,7 @@ public sealed class Automation : MonoBehaviour
             SaveSlot.Current.Automation.Remove(type.ToString());
             foreach (CharacterRoleProfile unit in UnitsOf(type)) unit.GetComponent<SquadOrderRunner>().CancelAutomatic();
         }
+        if (type == UpgradeType.AutoRound) AutoRounds.OnSwitched(isOn);
         RoundManager.Instance.SaveProgress();
     }
 
@@ -71,7 +76,8 @@ public sealed class Automation : MonoBehaviour
     /// <summary>Called while a node is being learnt, before the slot is saved.</summary>
     public static void SwitchOnLearnt(UpgradeType type)
     {
-        if (Switches.Contains(type) && !IsOn(type)) SaveSlot.Current.Automation.Add(type.ToString());
+        // Rounds do not start by themselves until the player has asked for it.
+        if (Switches.Contains(type) && type != UpgradeType.AutoRound && !IsOn(type)) SaveSlot.Current.Automation.Add(type.ToString());
     }
 
     /// <summary>Living tribesmen a switch is about.</summary>
@@ -86,6 +92,7 @@ public sealed class Automation : MonoBehaviour
             case CharacterRoleType.Worker: return UpgradeType.AutoGather;
             case CharacterRoleType.Warrior:
             case CharacterRoleType.Guard: return UpgradeType.AutoFight;
+            case CharacterRoleType.Medic: return UpgradeType.AutoHeal;
             default: return null;
         }
     }
@@ -95,13 +102,13 @@ public sealed class Automation : MonoBehaviour
     // ===== Orders =====
 
     /// <summary>On the way home the round gives the orders itself.</summary>
-    private static bool IsRunning => RoundManager.HasInstance && RoundManager.Instance.State == RoundManager.RoundState.Running;
+    public static bool IsRunning => RoundManager.HasInstance && RoundManager.Instance.State == RoundManager.RoundState.Running;
 
-    /// <summary>Called by a unit that has no fog to open any more. Not left to the next thought: until then an idle scout starts a fight with the last enemy it has found.</summary>
-    public static void SendHome(SquadOrderRunner scout)
+    /// <summary>Called by a scout that has no fog to open any more or has got its find, and by a medic that has nobody to heal. Not left to the next thought: until then an idle unit starts a fight with an enemy it sees.</summary>
+    public static void SendHome(SquadOrderRunner runner)
     {
-        var unit = scout.GetComponent<CharacterRoleProfile>();
-        if (IsRunning && SwitchOf(unit.Role) == UpgradeType.AutomationPanel && IsOn(UpgradeType.AutomationPanel) && !RoundManager.Instance.IsAtBase(unit)) GoHome(scout);
+        var unit = runner.GetComponent<CharacterRoleProfile>();
+        if (unit.Role is CharacterRoleType.Scout or CharacterRoleType.Medic && Leads(unit) && !RoundManager.Instance.IsAtBase(unit)) GoHome(runner);
     }
 
     /// <summary>Called by a unit that would start a fight with an enemy it has seen. False when it has to fight: its group does not run away, it is a fighter, or it is at home already.</summary>
@@ -132,9 +139,9 @@ public sealed class Automation : MonoBehaviour
         ? TribeBehavior.GroupOf(unit).Work is TribeWork.AtTable or TribeWork.Explore
         : IsRunning && SwitchOf(unit.Role) is UpgradeType type && IsOn(type);
 
-    /// <summary>It stands, goes home for the automation, goes back to its post after a fight, or has looked at its wall.</summary>
+    /// <summary>It stands, goes home for the automation, goes back to its post after a fight, or has looked at its wall. A scout on its way to a find is busy.</summary>
     private static bool IsFree(SquadOrderRunner runner) =>
-        runner.ActsItself && (runner.Current == Order.None || runner.Current == Order.Return || runner.Current == Order.Move || runner.HasLooked);
+        runner.ActsItself && (runner.Current == Order.None || runner.Current == Order.Return || runner.Current == Order.Move && !runner.Find || runner.HasLooked);
 
     private static bool GoHome(SquadOrderRunner runner) => runner.IsAutomatic = runner.TryReturn();
 
@@ -144,6 +151,7 @@ public sealed class Automation : MonoBehaviour
         _awayFromBoss = null;
         _nodes = null;
         _walls = null;
+        _finds = null;
         // All ways from the base go through one door: what one of a group has not found from there the others need not search for.
         var hopeless = new HashSet<TribeGroup>();
 
@@ -160,10 +168,11 @@ public sealed class Automation : MonoBehaviour
                 // The boss may have come out of the fog, or the enemy has led the unit to it.
                 if (TryTurnBack(runner)) continue;
 
-                // A wounded one waits at home until it is whole. An order of the player is carried out to the end.
+                // A wounded one waits at home or at the camp until it is whole. An order of the player is carried out to the end.
                 if (group.Flees && runner.MustHeal && runner.ActsItself)
                 {
-                    if (runner.Current != Order.Return && !isAtBase) runner.LeaveWounded(IsRunning && !isLed);
+                    bool isAtCamp = IsRunning && RoundCamp.IsAt(unit.transform.position);
+                    if (runner.Current != Order.Return && !isAtBase && !isAtCamp) runner.LeaveWounded(IsRunning && !isLed);
                     continue;
                 }
 
@@ -189,6 +198,26 @@ public sealed class Automation : MonoBehaviour
             // A scientist waits for a place at a table where it stands: it would leave every spot the player sends it to.
             if (group.Work != TribeWork.AtTable && runner.Current != Order.Return && (!isAtBase || (unit.Gatherer && unit.Gatherer.Cargo > 0))) GoHome(runner);
         }
+    }
+
+    /// <summary>Nobody has anything to do in this round: «Нечего делать» in docs-roomhorror/specs/auto-rounds.md. Asks for ways through the dungeon, not for every frame.</summary>
+    public static bool IsTribeIdle()
+    {
+        _current._enemies = SeenEnemies.ToList();
+        _current._awayFromBoss = null;
+        return Tribe.All(unit => !IsAlive(unit.Character.CharacterHealth) || _current.IsIdle(unit));
+    }
+
+    private bool IsIdle(CharacterRoleProfile unit)
+    {
+        var runner = unit.GetComponent<SquadOrderRunner>();
+        if (!unit.IsAiControlled || !runner.ActsItself || runner.Find) return false;
+        // The work of scientists never ends, it does not count.
+        if (runner.Current is Order.Gather or Order.Explore or Order.Attack or Order.Heal) return false;
+
+        // A wounded one comes back when it is whole.
+        TribeGroup group = TribeBehavior.GroupOf(unit);
+        return !(TribeBehavior.IsFighter(unit.Role) && group.Flees && runner.MustHeal && Nearest(runner, Leads(unit) ? TargetsOf(group) : _enemies));
     }
 
     /// <summary>Living enemies without fog over them, the boss too. What sleeps in the fog is not active, but an enemy can also walk back into it.</summary>
@@ -219,7 +248,7 @@ public sealed class Automation : MonoBehaviour
         switch (group.Role)
         {
             case CharacterRoleType.Scout:
-                return runner.CanExplore() && runner.TryExplore();
+                return runner.CanExplore() ? runner.TryExplore() : TryCollect(runner);
             case CharacterRoleType.Worker:
                 _nodes ??= FindObjectsByType<ResourceNode>(FindObjectsSortMode.None)
                     .Where(node => node.CanBeGathered && FogOfWar.Current.IsOpen(node.transform.position) && !IsGuarded(node.transform.position)).ToList();
@@ -228,10 +257,28 @@ public sealed class Automation : MonoBehaviour
                 return nearest && runner.TryGather(nearest);
             case CharacterRoleType.Scientist:
                 return group.Work == TribeWork.AtTable ? TryStudy(runner) : IsRunning && TryInspect(runner);
+            case CharacterRoleType.Medic:
+                List<CharacterRoleProfile> wounded = Tribe.Where(unit => unit.gameObject != runner.gameObject && TribeMedic.IsWounded(unit) && !RoundManager.Instance.IsAtBase(unit)).ToList();
+                // Two medics at one patient only when there is nobody else.
+                CharacterRoleProfile patient = Nearest(runner, wounded.Where(unit => !HasMedic(unit))) ?? Nearest(runner, wounded);
+                return patient && runner.TryHeal(patient);
             default:
                 Health enemy = Nearest(runner, TargetsOf(group));
                 return enemy && runner.TryAttack(enemy);
         }
+    }
+
+    private static bool HasMedic(CharacterRoleProfile wounded) => Tribe.Any(unit => unit.GetComponent<SquadOrderRunner>().Patient == wounded);
+
+    /// <summary>The nearest find or cache nobody guards and no other scout goes to. Those in the fog are not active.</summary>
+    private bool TryCollect(SquadOrderRunner scout)
+    {
+        _finds ??= FindObjectsByType<RoundFind>(FindObjectsSortMode.None).Where(find => !find.IsTaken && (find.IsGuarded == null || !find.IsGuarded())
+            && !IsGuarded(find.transform.position) && (!_tries.TryGetValue(find, out int tries) || tries < FindTries)).ToList();
+        RoundFind nearest = Nearest(scout, _finds.Where(find => Tribe.All(unit => unit.GetComponent<SquadOrderRunner>().Find != find)));
+        if (!nearest || !scout.TryCollect(nearest)) return false;
+        _tries[nearest] = _tries.TryGetValue(nearest, out int before) ? before + 1 : 1;
+        return true;
     }
 
     private static bool Wants(TribeWork work, ResourceType type) => work switch

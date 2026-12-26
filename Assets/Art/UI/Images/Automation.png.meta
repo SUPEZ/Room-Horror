@@ -3,6 +3,12 @@ guid: 7d1f0c6b52e84a0fb0a7c93e14d2a865
 TextureImporter:
   internalIDToNameTable:
   - first:
+      213: -2100367850
+    second: AutoHeal
+  - first:
+      213: 617693253
+    second: AutoRound
+  - first:
       213: 1100000001
     second: AutomationPanel
   - first:
@@ -309,6 +315,50 @@ TextureImporter:
       indices: 
       edges: []
       weights: []
+    - serializedVersion: 2
+      name: AutoRound
+      rect:
+        serializedVersion: 2
+        x: 87
+        y: 4
+        width: 24
+        height: 24
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: a4d14045132046e4bf76e0f2ad17dace
+      internalID: 617693253
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: AutoHeal
+      rect:
+        serializedVersion: 2
+        x: 113
+        y: 4
+        width: 24
+        height: 24
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 02ceee16d9c0633d4299721671dec8a4
+      internalID: -2100367850
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
     outline: []
     customData: 
     physicsShape: []
@@ -323,6 +373,8 @@ TextureImporter:
     spriteCustomMetadata:
       entries: []
     nameFileIdTable:
+      AutoHeal: -2100367850
+      AutoRound: 617693253
       AutoBoss: 1100000005
       AutoFight: 1100000004
       AutoGather: 1100000003

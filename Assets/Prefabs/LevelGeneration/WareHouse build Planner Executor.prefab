@@ -926,3 +926,13 @@ MonoBehaviour:
   _blueprint: {fileID: 8061674016024589635, guid: 7a638a8edc37fc043940b79b7a96e3aa, type: 3}
   _map: {fileID: 1676265916017314560, guid: bc730ec60f516fd4caff736ab5b63f8c, type: 3}
   _captive: {fileID: 5002855250415561373, guid: 60de2ba26965501488f21eec94bd0f9a, type: 3}
+  _camp: {fileID: 1248483422674689392, guid: 006ed79e3c5838a4d8fdbb6a46d16b28, type: 3}
+  _cache: {fileID: 3104828077178763974, guid: 2d17dc3f4fd7c444687f3ccf6e9e7690, type: 3}
+  _altar: {fileID: 4596549455739431574, guid: affc813decc012140b0b1f20892081b3, type: 3}
+  _shop: {fileID: 421435900763371943, guid: 6aa55c98aabfb61458d9e69ff87f268f, type: 3}
+  _enemies:
+  - {fileID: 5804439459281469238, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+  - {fileID: 1322010101350773086, guid: 9583f5f9bb296b54995d17094897f126, type: 3}
+  - {fileID: 5993914964100076297, guid: 28345d9f6e5a1c74ab8acd37f599c282, type: 3}
+  - {fileID: 3774791451381723163, guid: 957182c17edafb44b8f9a0b9c2e76a66, type: 3}
+  - {fileID: 8561810565761086380, guid: 5927567fef5c8a44d8c34eaa36394701, type: 3}

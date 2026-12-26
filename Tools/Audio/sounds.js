@@ -81,7 +81,7 @@ const cut = (out, low, high, times = 1) => { for (let k = 0; k < times; k++) out
 /** The hall of the base door: sixteen delay lines that feed each other, highs die sooner than lows. */
 function hall(out, { wet, low60, damp = .5, size = 1, predelay = .02 }) {
   const before = Math.round(predelay * R), lines = [1031, 1187, 1361, 1523, 1741, 1933, 2179, 2417, 2591, 2797, 2963, 3181, 3373, 3557, 3761, 3989].map(d => Math.round(d * size)), count = lines.length, ring = 4096;
-  const [a, b] = out.send.map(x => {
+  const [a, b = a] = out.send.map(x => {
     const y = Float64Array.from(x);
     for (const [d, g] of [[79, .7], [105, .7], [205, .6], [281, .6]]) {
       const kept = new Float64Array(d);
@@ -107,7 +107,7 @@ function hall(out, { wet, low60, damp = .5, size = 1, predelay = .02 }) {
   // Every moment of the tail is darker than the one before.
   tail.forEach((x, c) => {
     let p = 0, q = 0;
-    for (let i = 0; i < out.n; i++) { const k = 1 - Math.exp(-TAU * (420 + 3600 * Math.exp(-i / R / (low60 / 3))) / R); p += k * (x[i] - p); q += k * (p - q); out.dry[c][i] += wet * q; }
+    for (let i = 0; i < out.n; i++) { const k = 1 - Math.exp(-TAU * (420 + 3600 * Math.exp(-i / R / (low60 / 3))) / R); p += k * (x[i] - p); q += k * (p - q); out.dry[c % out.dry.length][i] += wet * q; } // a mono sound takes both sides
   });
   return out;
 }
@@ -138,6 +138,23 @@ function knock(v) {
   noise(s, { length: .008, frame: .002, clock: () => 4500 * v, level: fall(.012), gain: .25 });
   voice(s, { length: .2, wave: 'triangle', frame: .005, pitch: t => v * (142 + 130 * Math.exp(-t / .01)), level: fall(.2 / v), gain: 1 });
   return cut(s, 70, 2600);
+}
+
+/** A wet paper ball leaves the mouth: a puff that darkens and a short "p". */
+function spit(v) {
+  const s = sound(.2, 1);
+  noise(s, { length: .09, frame: .005, clock: t => v * (5200 - 45000 * t), level: fall(.1), gain: .3 });
+  voice(s, { length: .19, wave: 'triangle', frame: .005, pitch: t => v * (112 + 190 * Math.exp(-t / .012)), level: fall(.22 / v), gain: 1 });
+  return cut(s, 76, 2600);
+}
+
+/** Thick cardboard holds: two dry taps and a hollow tone that hardly falls, unlike a box that gives way. */
+function thud(v) {
+  const s = sound(.3, 1);
+  for (const [at, gain] of [[0, .3], [.022, .17]]) noise(s, { at, length: .006, frame: .002, clock: () => 2600 * v, level: fall(.01), gain });
+  voice(s, { length: .2, wave: 'triangle', frame: .006, pitch: t => v * (t < .006 ? 300 : 212), level: fall(.24 / v), gain: 1 });
+  voice(s, { length: .09, wave: 'quarter', frame: .006, pitch: () => v * 370, level: fall(.08), gain: .06 });
+  return cut(s, 76, 1800);
 }
 
 /** Notes [start, name, length] of a program that has one voice: a quieter echo answers on the other side, a triangle goes an octave lower. */
@@ -396,6 +413,75 @@ const RECIPES = {
     for (const [at, notes, pan] of [[5.6, ['E5', 'C5', 'E5', 'B4'], .75], [12.8, ['A4', 'E4', 'A4', 'C5', 'A4'], .25]]) voice(far, { at, length: notes.length * .05, wave: 'quarter', frame: .05, pitch: t => hz(notes[Math.min(notes.length - 1, Math.floor(t / .05 + .001))]), level: () => 1, gain: .05, pan, hall: 1 });
     hall(far, { wet: 1, low60: 3.4 }).dry.forEach((x, c) => x.forEach((v, i) => { s.dry[c][i % s.n] += v; }));
     return cut(s, 78, 1500);
+  }],
+
+  EnemyShot1: ['hit', () => spit(1)],
+  EnemyShot2: ['hit', () => spit(.88)],
+
+  // A fuse hisses for exactly as long as the bomber waits, its ticks come closer.
+  BombFuse: ['fuse', () => {
+    const s = sound(.9, 1);
+    noise(s, { length: .894, frame: .03, clock: t => 2400 + 900 * t + 900 * rnd(), level: t => .45 + .45 * t, gain: .16 });
+    cut(s, 350, 1700);
+    for (const at of [0, .3, .54, .72, .84]) {
+      noise(s, { at, length: .004, frame: .002, clock: () => 5200, level: fall(.006), gain: .35 });
+      voice(s, { at, length: .02, wave: 'triangle', frame: .003, pitch: t => 420 + 300 * Math.exp(-t / .004), level: fall(.025), gain: .5 });
+    }
+    return cut(s, 200, 2600);
+  }],
+
+  // A big box bursts: a dull clap, the flaps fall, a short rumble.
+  BombBlast: ['blast', () => {
+    const s = sound(1.6, 1);
+    noise(s, { length: .05, frame: .004, clock: t => 6000 - 90000 * t, level: fall(.07), gain: .5 });
+    voice(s, { length: 1.1, wave: 'triangle', frame: .009, pitch: t => 86 + 150 * Math.exp(-t / .045), level: fall(1.1), gain: 1, hall: .5 });
+    noise(s, { length: .7, frame: .02, clock: t => 1500 * Math.exp(-t / .3) + 250, level: fall(.7), gain: .35, hall: .4 });
+    [.13, .19, .28].forEach((at, i) => noise(s, { at, length: .05, frame: .006, clock: () => 2200 - 400 * i, level: fall(.06), gain: .16 - .03 * i, hall: .2 }));
+    return cut(hall(s, { wet: .4, low60: 1.3, size: .6, predelay: .01 }), 76, 2000);
+  }],
+
+  ShieldHit1: ['hit', () => thud(1)],
+  ShieldHit2: ['hit', () => thud(.9)],
+
+  // The shield cracks, then the tape and the cardboard tear apart.
+  ShieldBroken: ['hit', () => {
+    const s = sound(.4, 1);
+    noise(s, { length: .014, frame: .002, clock: () => 7000, level: fall(.018), gain: .5 });
+    voice(s, { length: .2, wave: 'triangle', frame: .006, pitch: t => 120 + 200 * Math.exp(-t / .016), level: fall(.22), gain: 1 });
+    for (let i = 0; i < 9; i++) noise(s, { at: .05 + .024 * i, length: .018, frame: .003, clock: () => 3400 - 220 * i + 900 * rnd(), level: fall(.03), gain: .3 - .022 * i });
+    voice(s, { at: .09, length: .24, wave: 'triangle', frame: .012, pitch: t => 150 - 220 * t, level: fall(.3), gain: .6 });
+    return cut(s, 76, 2600);
+  }],
+
+  // The big box roars: two low voices out of tune that shake, breath through the cardboard, a blow at the start.
+  BossRage: ['event', () => {
+    const s = sound(3.6), shake = (from, to) => t => (from + (to - from) * Math.min(1, t / .5)) * (Math.floor(t / .03 + .001) % 2 ? 1.09 : 1) * (t > 1.1 ? Math.max(.7, 1 - .25 * (t - 1.1)) : 1);
+    const swell = t => Math.min(1, .35 + t / .25) * (t < 1.1 ? 1 : Math.exp(-4 * (t - 1.1)));
+    voice(s, { length: .4, wave: 'triangle', frame: .007, pitch: t => 90 + 170 * Math.exp(-t / .03), level: fall(.45), gain: .7, hall: .3 });
+    voice(s, { length: 1.9, wave: 'square', frame: .015, pitch: shake(82, 116), level: swell, gain: .3, pan: .35, hall: .35 });
+    voice(s, { length: 1.9, wave: 'quarter', frame: .015, pitch: shake(87, 123), level: swell, gain: .24, pan: .65, hall: .35 });
+    voice(s, { length: 1.9, wave: 'triangle', frame: .015, pitch: shake(82, 116), level: swell, gain: .6, hall: .3 });
+    for (const pan of [.25, .75]) noise(s, { length: 1.9, frame: .03, clock: () => 700 + 500 * rnd(), level: swell, gain: .1, pan, hall: .3 });
+    return cut(hall(s, { wet: .45, low60: 2.4 }), 76, 1500);
+  }],
+
+  // A relative of the base door: a low blow and a chord that rises out of it and stays in the hall.
+  AltarGift: ['event', () => {
+    const s = sound(4.6);
+    voice(s, { length: .5, wave: 'triangle', frame: .008, pitch: t => 98 + 150 * Math.exp(-t / .025), level: fall(.55), gain: .8, hall: .4 });
+    for (const [note, gain, pan] of [['A2', .5, .5], ['E3', .35, .3], ['A3', .28, .7]]) voice(s, { at: .05, length: 2.2, wave: 'triangle', frame: .05, pitch: () => hz(note), level: fall(2.6), gain, pan, hall: .5 });
+    ['A3', 'C4', 'E4', 'B4'].forEach((note, i) => voice(s, { at: .12 + .09 * i, length: .5, wave: 'quarter', pitch: () => hz(note), level: fall(.55), gain: .11, pan: .2 + .2 * i, hall: .7 }));
+    voice(s, { at: .5, length: 1.4, wave: 'quarter', pitch: t => hz(['A3', 'C4', 'E4', 'B4'][Math.floor(t / .02 + .001) % 4]), level: fall(1.5), gain: .05, hall: .7 });
+    return cut(hall(s, { wet: .55, low60: 3.4 }), 76, 1900);
+  }],
+
+  // Sheets of paper change hands and a coin rings on the counter.
+  ShopDeal: ['signal', () => {
+    const s = sound(1);
+    [0, .035, .065, .11].forEach((at, i) => noise(s, { at, length: .03, frame: .004, clock: t => 3800 - 350 * i - 30000 * t, level: fall(.04), gain: .16, pan: .3 + .13 * i }));
+    for (const [at, note, length, pan] of [[.17, 'B5', .05, .45], [.22, 'E6', .4, .55], [.34, 'E6', .2, .85]]) voice(s, { at, length, wave: 'quarter', pitch: () => hz(note), level: fall(length * 1.1), gain: at > .3 ? .12 : .45, pan, hall: .2 });
+    voice(s, { at: .17, length: .25, wave: 'triangle', pitch: () => hz('E5'), level: fall(.28), gain: .3, hall: .2 });
+    return cut(hall(s, { wet: .25, low60: .6, size: .4, predelay: .006 }), 200, 1900, 2);
   }]
 };
 
@@ -452,7 +538,10 @@ const GROUPS = {
   hit: { length: [.1, .4], channels: 1, own: m => m.low >= 50 || 'less than half in 80-250 Hz' },
   signal: { length: [.2, 1.5], channels: 2, own: m => m.p95 <= 2000 && m.middle >= 60 || '95 % must lie below 2 kHz, its base in 250-2000 Hz' },
   click: { length: [.02, .3], channels: 2, own: () => true },
-  loop: { length: [10, 20], channels: 2, own: m => m.middle >= 60 || 'less than 60 % in 250-2000 Hz' }
+  loop: { length: [10, 20], channels: 2, own: m => m.middle >= 60 || 'less than 60 % in 250-2000 Hz' },
+  // Sounds of the level that are longer than a hit: mono, their row has a range.
+  fuse: { length: [.88, .91], channels: 1, own: m => m.middle >= 60 || 'less than 60 % in 250-2000 Hz' },
+  blast: { length: [.8, 2], channels: 1, own: m => m.low >= 50 || 'less than half in 80-250 Hz' }
 };
 function mistakes(group, m) {
   const rule = GROUPS[group], own = rule.own(m);

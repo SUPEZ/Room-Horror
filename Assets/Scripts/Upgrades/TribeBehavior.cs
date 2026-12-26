@@ -92,7 +92,7 @@ public static class TribeBehavior
         return first;
     }
 
-    private static TribeGroup NewGroup(CharacterRoleType role) => new TribeGroup { Role = role, Work = ChoicesOf(role)[0], Flees = IsFighter(role) };
+    private static TribeGroup NewGroup(CharacterRoleType role) => new TribeGroup { Role = role, Work = ChoicesOf(role)[0], Flees = IsFighter(role) || role == CharacterRoleType.Scientist };
 
     // ===== Choices of the player =====
 

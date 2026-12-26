@@ -80,6 +80,20 @@ PrefabInstance:
       propertyPath: m_Intensity
       value: 0.75
       objectReference: {fileID: 0}
+    - target: {fileID: 5804439459281469238, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: _habit
+      value: "\u0431\u044C\u0451\u0442 \u0441\u0438\u043B\u044C\u043D\u0435\u0435
+        \u0432\u0441\u0435\u0445, \u0440\u0430\u043D\u0435\u043D\u044B\u0439 \u043C\u043E\u0436\u0435\u0442
+        \u0432\u043F\u0430\u0441\u0442\u044C \u0432 \u044F\u0440\u043E\u0441\u0442\u044C"
+      objectReference: {fileID: 0}
+    - target: {fileID: 5804439459281469238, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: _title
+      value: "\u0411\u043E\u0441\u0441"
+      objectReference: {fileID: 0}
+    - target: {fileID: 5804439459281469238, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: _weight
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 6663454459159159104, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
       propertyPath: WalkSpeed
       value: 4
@@ -103,5 +117,29 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 8395751230995605031, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 9187378477640808417}
   m_SourcePrefab: {fileID: 100100000, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+--- !u!1 &2184182276046141518 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 8395751230995605031, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+  m_PrefabInstance: {fileID: 7695655013513010793}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &9187378477640808417
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2184182276046141518}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c3e0a7d5b9f684ace3b4c5d6e7f8c105, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BossRage
+  _fromDistance: 40
+  _faster: 1.4
+  _brighter: 2.5
+  _helper: {fileID: 1322010101350773086, guid: 9583f5f9bb296b54995d17094897f126, type: 3}

@@ -33,6 +33,16 @@ public sealed class SaveSlot
         public bool IsBig;
     }
 
+    /// <summary>What the player has chosen in the round window.</summary>
+    [Serializable]
+    public struct RoundChoice
+    {
+        /// <summary>0 means that nothing has been chosen yet.</summary>
+        public int Distance;
+        public StagedDungeonGenerationManager.CorridorSide Exit;
+        public RoundConditions Conditions;
+    }
+
     /// <summary>A round the player has left in the middle: enough to build it again and to put everything where it was.</summary>
     [Serializable]
     public sealed class StoredRound
@@ -43,6 +53,9 @@ public sealed class SaveSlot
         public int Seed;
         /// <summary>The plan depends on them as well as on the seed.</summary>
         public RoundPerks Perks;
+        public RoundConditions Conditions;
+        /// <summary>Gifts of the altars, they work until the end of the round.</summary>
+        public AltarGifts Gifts;
         /// <summary>Only in slots from the time before the perks, Read turns it into RoundPerks.Blueprint.</summary>
         public bool WithBlueprint;
         /// <summary>Print of the plan. Another one means that the generator has changed and the numbers below fit nothing.</summary>
@@ -53,8 +66,10 @@ public sealed class SaveSlot
         public List<Vector2Int> Open = new List<Vector2Int>();
         /// <summary>Dead enemies by the order of spawning.</summary>
         public List<int> Killed = new List<int>();
-        /// <summary>Rooms whose blueprint, map or captive was taken.</summary>
+        /// <summary>Rooms whose blueprint, map or captive was taken. The dead ends are counted after the rooms: a taken cache, a used altar.</summary>
         public List<int> Taken = new List<int>();
+        /// <summary>Every use of a deal in the shops: the number of the dead end * RoundPlace.Offers + the number of the deal.</summary>
+        public List<int> Deals = new List<int>();
         /// <summary>What is left in every resource node, in the order of placing.</summary>
         public List<int> Left = new List<int>();
         /// <summary>Places, health and cargo of the tribe in the order of Squad.</summary>
@@ -101,6 +116,12 @@ public sealed class SaveSlot
     public bool WorkersRetreat;
     /// <summary>Groups of TribeBehavior, the first one of a role takes its new tribesmen. Empty in older slots.</summary>
     public List<TribeGroup> Groups = new List<TribeGroup>();
+    /// <summary>False in slots from the time when scientists fought by default: Read lets them run away once, later the choice is the player's.</summary>
+    public bool ScientistsFlee;
+    /// <summary>Levels indexed by SoulUpgradeType.</summary>
+    public List<int> SoulLevels = new List<int>();
+    /// <summary>Distance, exit and conditions of the next round.</summary>
+    public RoundChoice NextRound;
     public List<CharacterRoleType> Squad = new List<CharacterRoleType>();
     /// <summary>Names given by the player, in the order of Squad. Empty means the title of the role.</summary>
     public List<string> Names = new List<string>();
@@ -114,6 +135,9 @@ public sealed class SaveSlot
     private static bool _isStored = true;
 
     [NonSerialized] private int _index;
+
+    /// <summary>How long the slot was not played before it was opened, zero for a new game.</summary>
+    public TimeSpan ClosedFor { get; private set; }
 
     public static int CurrentIndex => Current._index;
 
@@ -132,6 +156,9 @@ public sealed class SaveSlot
     {
         _current = Read(index) ?? CreateNew();
         _current._index = index;
+        // In UTC: the change to summer time is not an hour of play. A clock that was set back gives nothing.
+        TimeSpan away = Exists(index) ? DateTime.UtcNow - File.GetLastWriteTimeUtc(PathOf(index)) : TimeSpan.Zero;
+        _current.ClosedFor = away > TimeSpan.Zero ? away : TimeSpan.Zero;
         if (!remember) return;
 
         PlayerPrefs.SetInt(LastSlotKey, index);
@@ -209,7 +236,8 @@ public sealed class SaveSlot
     private static SaveSlot CreateNew() => new SaveSlot
     {
         BaseSeed = Random.Range(1, int.MaxValue / 2), // the generator adds iteration numbers to the seed
-        Squad = { CharacterRoleType.Worker }
+        Squad = { CharacterRoleType.Worker },
+        ScientistsFlee = true
     };
 
     private static SaveSlot Read(int index)
@@ -226,7 +254,9 @@ public sealed class SaveSlot
             {
                 TribeWork[] choices = TribeBehavior.ChoicesOf(group.Role);
                 if (Array.IndexOf(choices, group.Work) < 0) group.Work = choices[0]; // FirstWait, or a work of a newer version
+                if (!slot.ScientistsFlee && group.Role == CharacterRoleType.Scientist) group.Flees = true;
             }
+            slot.ScientistsFlee = true;
             return slot;
         }
         catch (Exception exception) when (exception is ArgumentException || exception is IOException)

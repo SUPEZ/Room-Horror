@@ -46,7 +46,7 @@ public class FogOfWar : MonoBehaviour
     /// <summary>Cells without fog, the base too.</summary>
     public IEnumerable<Vector2Int> Seen => _open;
 
-    /// <summary>How far a role sees, in cells.</summary>
+    /// <summary>How far a role sees, in cells. The condition without lamps takes one of them, see Update.</summary>
     public static int SightOf(CharacterRoleType role) => role == CharacterRoleType.Scout ? 5 + Mathf.RoundToInt(Upgrades.Of(UpgradeType.ScoutSight)) : 3;
 
     private void Awake()
@@ -133,13 +133,16 @@ public class FogOfWar : MonoBehaviour
     private void Update()
     {
         if (_layout != null)
+        {
+            int lost = RoundManager.Has(RoundConditions.Dark) ? 1 : 0;
             foreach (CharacterRoleProfile unit in CharacterTaskManager.Instance.RegisteredCharacters)
             {
-                (Vector2Int cell, int sight) view = (CellOf(unit.transform.position), SightOf(unit.Role));
+                (Vector2Int cell, int sight) view = (CellOf(unit.transform.position), Mathf.Max(1, SightOf(unit.Role) - lost));
                 if (_lookedFrom.TryGetValue(unit, out (Vector2Int cell, int sight) last) && last == view) continue;
                 _lookedFrom[unit] = view;
                 Look(view.cell, view.sight);
             }
+        }
 
         if (_changing) Fade();
     }

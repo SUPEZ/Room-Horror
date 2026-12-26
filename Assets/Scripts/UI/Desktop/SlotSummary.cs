@@ -50,6 +50,9 @@ public static class SlotSummary
         int scholarship = Upgrades.Current ? Upgrades.Current.ProgressOf(slot.Scholarship).level : 0;
         if (scholarship > 0) lines.Add(Loc.F("Учёность: уровень {0}", scholarship));
 
+        int soulLevels = slot.SoulLevels.Sum();
+        if (soulLevels > 0) lines.Add(Loc.F("Усилений за души: {0}", soulLevels));
+
         if (Decor.Current)
         {
             string decor = string.Join(", ", Decor.Current.Items

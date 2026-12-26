@@ -138,6 +138,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
       insertIndex: -1
       addedObject: {fileID: 2286519258084305139}
+    - targetCorrespondingSourceObject: {fileID: 6919355004754752063, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 5804439459281469238}
   m_SourcePrefab: {fileID: 100100000, guid: 6e122fb36fbf48746a9578db8dba9cd3, type: 3}
 --- !u!1 &8395751230995605031 stripped
 GameObject:
@@ -241,3 +244,22 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SquadOrderRunner
   _damage: 4
   _sightRadius: 8
+  _attackRange: 1.8
+  _pace: 1
+--- !u!114 &5804439459281469238
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8395751230995605031}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b8e1a7c5f9d684ace3b4c5d6e7f8091a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyKind
+  _title: "\u041A\u043E\u0440\u043E\u0431\u043A\u0430"
+  _habit: "\u0431\u044C\u0451\u0442 \u0432\u0431\u043B\u0438\u0437\u0438, \u043E\u043F\u0430\u0441\u043D\u0430
+    \u0442\u043E\u043B\u043F\u043E\u0439"
+  _fromDistance: 0
+  _weight: 50

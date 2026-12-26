@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -20,6 +22,8 @@ namespace GameModes
             public Sprite Sprite;
             /// <summary>The thing that is being moved, null for a purchase.</summary>
             public BaseBuilding Moved;
+            /// <summary>Null for decor, it has no neighbours.</summary>
+            public MachineType? Machine;
             /// <summary>Pays and places, false when it was refused.</summary>
             public Func<Vector2Int, bool> Build;
         }
@@ -60,7 +64,7 @@ namespace GameModes
         /// <summary>Picks a standing thing up, it stays where it is until the new place is clicked.</summary>
         public void Move(BaseBuilding building) => Begin(new Plan
         {
-            Title = building.Title, Prefab = building, Moved = building, Build = cell =>
+            Title = building.Title, Prefab = building, Moved = building, Machine = building.Machine, Build = cell =>
             {
                 if (BaseGrid.Check(cell, building.Size, building) != BaseGrid.Place.Free) return false;
                 building.MoveTo(cell);
@@ -148,6 +152,23 @@ namespace GameModes
 
             CaptionPoint = position;
             Caption = $"{Loc.T(_plan.Title)}: {(good ? Loc.T("щёлкните, чтобы поставить") : BaseGrid.Describe(place))}";
+            if (good && _plan.Machine is MachineType kind) Caption += NeighbourNote(kind);
+        }
+
+        /// <summary>Who will stand beside the thing, on a line of its own.</summary>
+        private string NeighbourNote(MachineType kind)
+        {
+            var place = new RectInt(Cell, Vector2Int.one * _plan.Prefab.Size);
+            IEnumerable<BaseBuilding> near = BaseBuilding.Neighbours(place, kind, _plan.Moved);
+            // All tables are one neighbour: a machine that has a table already gets nothing from the second one.
+            if (kind == MachineType.ScholarTable) near = near.Where(other => BaseBuilding.Neighbours(other.Cells, other.Machine.Value, _plan.Moved).All(its => its.Machine != kind));
+            List<string> names = near.Select(other => Loc.T(other.Title)).ToList();
+            if (names.Count == 0) return "";
+
+            string list = string.Join(", ", names);
+            // A table has no bonus of its own, it only makes its neighbours stronger.
+            return "\n" + (kind == MachineType.ScholarTable ? Loc.F("Рядом: {0} (каждому +{1} %)", list, BaseBuilding.PerNeighbour)
+                : Loc.F("Рядом: {0} (+{1} %)", list, names.Count * BaseBuilding.PerNeighbour));
         }
 
         private void SetPlan(Plan plan)

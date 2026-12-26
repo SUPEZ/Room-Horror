@@ -57,6 +57,7 @@ public sealed class SquadWindow : MonoBehaviour
             case SquadOrderRunner.Order.Explore: return "разведывают";
             case SquadOrderRunner.Order.Work: return "работают у стола";
             case SquadOrderRunner.Order.Inspect: return "осматривают стены";
+            case SquadOrderRunner.Order.Heal: return "лечат";
             default: return "ждут";
         }
     }

@@ -15,7 +15,11 @@ public enum SoundId
     // Finds and upgrades
     FindTaken, UpgradePoint, UpgradeLearnt, RoomOpened,
     // Loops of the background
-    AmbientBase, AmbientDungeon
+    AmbientBase, AmbientDungeon,
+    // Kinds of enemies
+    EnemyShot, BombFuse, BombBlast, ShieldHit, ShieldBroken, BossRage,
+    // Places of the dungeon
+    AltarGift, ShopDeal
 }
 
 /// <summary>How every event sounds. The files have one peak, so only the volume makes one event louder than another.</summary>
