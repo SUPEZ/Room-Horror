@@ -40,7 +40,7 @@ bash Tools/Agents/project-copy.sh drop
 
 - World changes (sprites, light, fog, walls): pictures from all four sides (`CameraManager.TurnView`, keys Q/E) at several zooms. A script in the copy can render `CameraManager.mainCamera` into a `RenderTexture`.
 - Windows: 1280×720 and 1920×1080, both languages, interface size 10 and 80 %.
-- The mechanics of 2026-12-26: souls, kinds of enemies, conditions, places in dead ends, the camp, neighbours of machines, rounds without the player. Three of the Play Mode checks (round, windows, behaviour) still expect the game before them, so they cannot pass; their specs say what to bring up to date first.
+- The mechanics of 2026-12-26: souls, kinds of enemies, conditions, places in dead ends, the camp, neighbours of machines, rounds without the player; halls, wells, fragile walls, tape, the journal, fights as a state, strolls, orders by a right click without a selection, lines of the dungeon master. All four Play Mode checks still expect the game before them, so they cannot pass; their specs say what to bring up to date first.
 
 ## Evidence
 

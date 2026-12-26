@@ -1,6 +1,6 @@
 ---
 name: room-horror-unity
-description: Project-specific Unity workflow for Room Horror. Use when inspecting, debugging, implementing, or validating gameplay, camera modes, squad orders, resource gathering, economy and base building, upgrades and souls, automation, rounds without the player and behaviour groups, sound, enemies, round conditions, places of the dungeon, rounds and PGG generation, fog of war, save slots, the desktop interface, localisation, sprites and light, scenes, prefabs, or Unity asset metadata in C:\UnityProjs\Room-Horror.
+description: Project-specific Unity workflow for Room Horror. Use when inspecting, debugging, implementing, or validating gameplay, camera modes, squad orders, resource gathering, economy and base building, upgrades and souls, automation, rounds without the player and behaviour groups, sound, enemies, fights, round conditions, places of the dungeon, fragile walls and the journal of a round, rounds and PGG generation, fog of war, save slots, the desktop interface, localisation, sprites and light, scenes, prefabs, or Unity asset metadata in C:\UnityProjs\Room-Horror.
 ---
 
 # Room Horror Unity
@@ -36,6 +36,7 @@ Find the first step that fails. Do not widen distances, radii or masks without e
 5. The unit is AI, alive, its `CharacterPathfinder3D` is active.
 6. The pathfinder sets movement while `AIBrain` is suspended; on the way to a resource `CharacterGatherer` does.
 7. It walks somewhere else or turns back: is `SquadOrderRunner.IsAutomatic` set? Then `Automation` leads it, repeat with its switches off; a scientist has no switch, give its group the work «Ждать». In the state `Returning` `RoundManager` sends everybody home, and `AutoRounds` closes and starts rounds while its switch is on.
+8. It walks about the base without any order: that is its stroll, an order ends it.
 
 ### An object is black or light does not work on it
 
@@ -50,7 +51,7 @@ Find the first step that fails. Do not widen distances, radii or masks without e
 
 1. A round is covered: `Look` does nothing without a layout (`CoverRound`).
 2. The unit is in `CharacterTaskManager.RegisteredCharacters`.
-3. The cells are linked (`RoundLayout.AreLinked`) and within `SightOf`; `CellOf` gives the expected cell.
+3. The cells are linked (`RoundLayout.AreLinked`; a hidden room only after `OpenHidden`) and within `SightOf`; `CellOf` gives the expected cell.
 4. Cells are open but the picture is dark: `FogOfWar` material and the camera depth texture.
 
 ### A slot is not restored

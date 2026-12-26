@@ -39,7 +39,7 @@
 3. У каждого нового файла в `Assets` есть `.meta`. Скрипт переименовываем вместе с ним, поля — с `[FormerlySerializedAs]`.
 4. Чужой код не правим: `TopDownEngine`, `FImpossible Creations`, `Plugins/Zenject`, `TBSFramework`, `Cainos`, `FunkyCode`, `MPUIKit`, `Nytrock`, `Packages/com.jbooth.better-lit-shader`.
 5. Весь текст для игрока — через `Loc.T("Русский текст")`, английский перевод — в `Loc.English.cs`.
-6. У каждого состояния один хозяин: выделение — `ManipulatorMode`, кон, его условия и дары алтарей — `RoundManager`, ресурсы — `CollectedResourcesManager`, туман — `FogOfWar`, вещи на базе — `DungeonMaster`, `Decor` и `ScholarTables`, учёность и улучшения — `Upgrades`, уровни за души — `SoulUpgrades`, галочки автоматизации — `Automation`, коны без игрока — `AutoRounds`, группы «Поведения» — `TribeBehavior`, параметры — `GameSettings`, звук — `Sound`.
+6. У каждого состояния один хозяин: выделение — `ManipulatorMode`, кон, его условия, дары алтарей и мотки скотча — `RoundManager`, найденные и разбитые хрупкие стены — `FragileWall`, ресурсы — `CollectedResourcesManager`, туман — `FogOfWar`, вещи на базе — `DungeonMaster`, `Decor` и `ScholarTables`, учёность и улучшения — `Upgrades`, уровни за души — `SoulUpgrades`, галочки автоматизации — `Automation`, коны без игрока — `AutoRounds`, группы «Поведения» — `TribeBehavior`, параметры — `GameSettings`, звук — `Sound`.
 
 ## Спрайты, камера, свет
 
