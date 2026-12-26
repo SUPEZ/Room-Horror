@@ -26,8 +26,8 @@ Transform:
   m_GameObject: {fileID: 3090633522469844526}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.22, z: -0.05}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalPosition: {x: 0, y: 1.24, z: -0.05}
+  m_LocalScale: {x: 1.28, y: 1.28, z: 1.28}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 8470809897582554611}
@@ -101,7 +101,7 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: 688664322970280457, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
       propertyPath: HealthBarOffset.y
-      value: 1.74
+      value: 1.275875
       objectReference: {fileID: 0}
     - target: {fileID: 1291044633973003398, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
       propertyPath: InitialWeapon
@@ -211,6 +211,34 @@ PrefabInstance:
     - target: {fileID: 9169881201931470602, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
       propertyPath: m_Color.g
       value: 0.84
+      objectReference: {fileID: 0}
+    - target: {fileID: 1252315726542791390, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: m_LocalScale.x
+      value: 0.8680556
+      objectReference: {fileID: 0}
+    - target: {fileID: 1252315726542791390, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: m_LocalScale.y
+      value: 0.8680556
+      objectReference: {fileID: 0}
+    - target: {fileID: 1252315726542791390, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: m_LocalScale.z
+      value: 0.8680556
+      objectReference: {fileID: 0}
+    - target: {fileID: 688664322970280457, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: Size.x
+      value: 1.0416667
+      objectReference: {fileID: 0}
+    - target: {fileID: 688664322970280457, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: Size.y
+      value: 0.0982093
+      objectReference: {fileID: 0}
+    - target: {fileID: 688664322970280457, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: BackgroundPadding.x
+      value: 0.0347222
+      objectReference: {fileID: 0}
+    - target: {fileID: 688664322970280457, guid: bffa323f5772fde408b5bad4728b90e3, type: 3}
+      propertyPath: BackgroundPadding.y
+      value: 0.0245523
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

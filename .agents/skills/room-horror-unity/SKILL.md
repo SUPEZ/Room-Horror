@@ -16,7 +16,7 @@ description: Project-specific Unity workflow for Room Horror. Use when inspectin
 
 - One owner per state; windows never become a second source of truth.
 - Player text only through `Loc.T` / `Loc.F`, English added at once.
-- World sprites: normal map, lit material, `flipX`; check from four camera sides.
+- World sprites: normal map, lit material, `flipX`, one drawn pixel is 1/32 m (ART-24); check from four camera sides.
 - Save fields are only added. Enum values that are stored as numbers too, the list is in the architecture reference.
 - New assets need `.meta` files; keep GUIDs. Change scenes and prefabs with an editor script in the copy; the user edits the scene, do not save it without need.
 - No search of the scene (`FindObjectsByType`) every frame.

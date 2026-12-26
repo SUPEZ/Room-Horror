@@ -96,8 +96,9 @@ public class CombatFeedback : MonoBehaviour
 
         // The parent has turned to the camera: a step in the world, a tilt on the screen.
         Vector3 forward = _sprite.transform.parent.InverseTransformDirection(toOpponent.normalized);
+        forward.y /= CameraManager.Squash; // the parent is squashed: a step to the north would be shorter than one to the east
         float lean = Mathf.Abs(forward.x) > 0.3f ? Mathf.Sign(forward.x) : shift % Brawl.Length >= Brawl.Length / 2 ? 1f : -1f;
-        float size = _sprite.transform.lossyScale.x; // the boss would jump over its opponent
+        float size = _sprite.transform.parent.lossyScale.x; // the boss would jump over its opponent
         _sprite.transform.localPosition = _rest + (forward * pose.x + Vector3.up * pose.y) / size;
         _sprite.transform.localRotation = Quaternion.Euler(0f, 0f, -lean * pose.z);
     }

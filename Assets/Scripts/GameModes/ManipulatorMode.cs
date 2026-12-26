@@ -339,7 +339,7 @@ namespace GameModes
             static bool Gathers(CharacterRoleProfile unit) => unit.CanAcceptTask(CharacterTaskType.GatherResources);
 
             if (!CameraManager.Instance.PointerRaycast(out RaycastHit hit)) return false;
-            var node = hit.collider.GetComponentInParent<ResourceNode>();
+            ResourceNode node = PileAtPointer(hit);
             if (!node || _selectedUnits.Any(unit => unit && unit.TryGetComponent(out CharacterRoleProfile profile) && Gathers(profile))) return false;
 
             List<CharacterRoleProfile> workers = CharacterTaskManager.Instance.RegisteredCharacters.Where(unit => Gathers(unit) && unit.IsAiControlled).ToList();
@@ -348,6 +348,16 @@ namespace GameModes
             else if (!SendNearest(workers.Where(unit => unit.GetComponent<SquadOrderRunner>().Node != node), node.transform.position, runner => runner.TryGather(node)))
                 Refuse(Loc.T(workers.Count == 0 ? "Свободных рабочих нет" : sent == workers.Count ? "Все рабочие уже здесь" : "Послать некого: дойти сюда никто не может"));
             return true;
+        }
+
+        // A pile is drawn wider than the box units walk around.
+        private ResourceNode PileAtPointer(RaycastHit hit)
+        {
+            var pile = hit.collider.GetComponentInParent<ResourceNode>();
+            if (pile || hit.collider.GetComponentInParent<Health>()) return pile; // an enemy behind the edge of a pile matters more
+            Ray ray = _mainCamera.ScreenPointToRay(Input.mousePosition);
+            return FindObjectsByType<ResourceNode>(FindObjectsSortMode.None).Where(node => node.IsDrawnAt(ray, hit.point))
+                .OrderBy(node => Vector3.Dot(node.transform.position, ray.direction)).FirstOrDefault();
         }
 
         // The selected fighters go to a fragile wall all together, without them the nearest one of the tribe goes.
@@ -434,7 +444,7 @@ namespace GameModes
 
             Debug.Log($"[SquadOrder] Pointer hit '{hit.collider.name}' on layer {hit.collider.gameObject.layer} at {hit.point}, distance {hit.distance:0.00}, normal {hit.normal}.", hit.collider);
             var health = hit.collider.GetComponentInParent<Health>();
-            var resource = hit.collider.GetComponentInParent<ResourceNode>();
+            ResourceNode resource = PileAtPointer(hit);
             if (health && health.gameObject.layer == SquadOrderRunner.HostileLayer)
             {
                 Debug.Log($"[SquadOrder] Classified as attack command for '{health.name}'.", health);

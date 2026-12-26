@@ -2,9 +2,9 @@ using MoreMountains.TopDownEngine;
 using UnityEngine;
 
 /// <summary>
-/// Picks the front, back or side walk sprites by the direction of movement on the screen.
+/// Picks the front, back or side walk sprites by the direction of movement on the screen and keeps the legs in step with the speed.
 /// Character sends world speeds, they fit only one of the four view sides and only one walking speed.
-/// One that fights or turns round marks time in the direction it looks.
+/// One that fights marks time facing its opponent.
 /// </summary>
 [DisallowMultipleComponent]
 [RequireComponent(typeof(Character))]
@@ -16,6 +16,10 @@ public class CameraRelativeWalk : MonoBehaviour
     private static readonly int SpeedZ = Animator.StringToHash("zSpeed");
     // Above every threshold in CrateAnimatorController.
     private const float AnimatorSpeed = 6f;
+
+    [SerializeField, Min(0.1f), Tooltip("Speed in metres a second at which the drawn step fits the floor: the feet are 6 pixels apart, a step takes 0.4 s. " +
+             "A picture twice as big needs twice as much. The lower it is, the faster the legs go")]
+    private float _drawnSpeed = 0.47f;
 
     private Character _character;
     private TopDownController _controller;
@@ -35,7 +39,10 @@ public class CameraRelativeWalk : MonoBehaviour
 
         if (_runner == null) _runner = GetComponent<SquadOrderRunner>(); // tribesmen get it after they are spawned
         Vector3 move = _controller.CurrentMovement;
-        bool moving = move.x * move.x + move.z * move.z > 0.25f;
+        float speed = new Vector2(move.x, move.z).magnitude;
+        bool moving = speed > 0.5f;
+        // A faster unit takes both quicker and longer steps, as a runner does: with steps as short as drawn the legs would only flicker.
+        animator.speed = moving ? Mathf.Sqrt(speed / _drawnSpeed) : 1f;
         if (!moving && _runner != null)
         {
             move = _runner.Facing;

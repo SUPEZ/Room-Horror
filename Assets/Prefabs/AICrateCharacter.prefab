@@ -26,8 +26,8 @@ Transform:
   m_GameObject: {fileID: 3762122493813190000}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.35, z: -0.05}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalPosition: {x: 0, y: 1.56, z: -0.05}
+  m_LocalScale: {x: 4, y: 4, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 424694547403454150}
@@ -81,12 +81,12 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 0
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 21300000, guid: 5175ba7dfe7535949ace9b423e5cd036, type: 3}
+  m_Sprite: {fileID: 21300000, guid: c52cb1bdad1edd449a9caf56f0f8f1f4, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
-  m_Size: {x: 0.64, y: 0.48}
+  m_Size: {x: 0.16, y: 0.16}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
@@ -118,8 +118,8 @@ Transform:
   m_GameObject: {fileID: 4552697142924191617}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0, y: -0.5, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalPosition: {x: 0, y: -0.59625, z: 0}
+  m_LocalScale: {x: 0.78125, y: 0.78125, z: 0.78125}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 3287038039685237337}
@@ -1036,8 +1036,8 @@ MonoBehaviour:
   TimeScale: 0
   HealthBarPrefab: {fileID: 0}
   TargetProgressBar: {fileID: 0}
-  Size: {x: 1.2, y: 0.16}
-  BackgroundPadding: {x: 0.03, y: 0.03}
+  Size: {x: 0.9375, y: 0.0883883}
+  BackgroundPadding: {x: 0.03125, y: 0.0220971}
   InitialRotationAngles: {x: 0, y: 0, z: 0}
   ForegroundColor:
     serializedVersion: 2
@@ -1193,11 +1193,11 @@ MonoBehaviour:
     m_RotationOrder: 4
   FollowTargetMode: 2
   FollowRotation: 0
-  FollowScale: 1
+  FollowScale: 0
   NestDrawnHealthBar: 1
   Billboard: 1
   InstantiatedOnDeath: {fileID: 0}
-  HealthBarOffset: {x: 0, y: 1.6, z: 0}
+  HealthBarOffset: {x: 0, y: 0.65375, z: 0}
   AlwaysVisible: 0
   DisplayDurationOnHit: 3
   HideBarAtZero: 1
@@ -1303,8 +1303,8 @@ Transform:
   m_GameObject: {fileID: 8141093519589006223}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0.01999998, y: -0.31952274, z: 0.000000029802322}
-  m_LocalScale: {x: 1.17, y: 0.6552, z: 1}
+  m_LocalPosition: {x: 0.015625, y: -0.15625, z: 0}
+  m_LocalScale: {x: 0.98, y: 0.4, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 3084244305039038138}

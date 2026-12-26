@@ -41,7 +41,7 @@ namespace GameModes
         private SpriteRenderer _footprint;
         private GameObject _ghost;
         private SpriteRenderer[] _ghostPictures;
-        private float _zoomBefore;
+        private float _seenBefore;
 
         /// <summary>The thing is under the pointer and waits for a click.</summary>
         public bool IsPlacing => _plan != null;
@@ -55,9 +55,9 @@ namespace GameModes
         {
             CameraManager cameras = CameraManager.Instance;
             if (!cameras.IsFreeCameraActive) cameras.SetMode(CameraManager.CameraMode.FreeCamera);
-            if (_zoomBefore <= 0f) _zoomBefore = cameras.mainCamera.orthographicSize;
+            if (_seenBefore <= 0f) _seenBefore = cameras.Seen;
             cameras.stateMachine.SetState(FreeCameraStateMachine.FreeCameraState.Builder);
-            cameras.Show(BaseGrid.Area.center, BaseGrid.Area.extents.z * 0.8f); // the whole floor of the base is on the screen
+            cameras.Show(BaseGrid.Area.center, BaseGrid.Area.size.z * 1.1f); // all its floor, in a window of 864 rows and more
             SetPlan(plan);
         }
 
@@ -104,8 +104,8 @@ namespace GameModes
             SetPlan(null);
             if (_grid != null) _grid.gameObject.SetActive(false);
             var cameras = GetComponent<CameraManager>();
-            cameras.Show(cameras.GetTargetPosition(), _zoomBefore);
-            _zoomBefore = 0f;
+            cameras.Show(cameras.GetTargetPosition(), _seenBefore);
+            _seenBefore = 0f;
         }
 
         private void Update()

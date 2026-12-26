@@ -77,6 +77,14 @@ namespace GameResources
             ClearAllReservations();
         }
 
+        /// <summary>Whether the ray meets the picture before the point it ends at.</summary>
+        public bool IsDrawnAt(Ray ray, Vector3 end)
+        {
+            Transform picture = _spriteRenderer.transform;
+            return Vector3.Dot(picture.position - end, ray.direction) < 0f
+                && _spriteRenderer.localBounds.IntersectRay(new Ray(picture.InverseTransformPoint(ray.origin), picture.InverseTransformVector(ray.direction)));
+        }
+
         public void ResetNode()
         {
             _currentAmount = Mathf.Max(0, _startingAmount);

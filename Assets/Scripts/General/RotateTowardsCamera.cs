@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>
 /// Turns a 2D sprite to the camera. The camera is orthographic, so all sprites take its direction, not the direction
 /// to its position: that one differs across the screen, and sprites, their lights and shadows moved while the camera panned.
+/// The picture of the world is stretched upwards, so a sprite that faces the camera is made lower: its drawn pixels stay square.
 /// </summary>
 [DefaultExecutionOrder(100)] // after CameraManager has turned the camera
 public class RotateTowardsCamera : MonoBehaviour
@@ -30,9 +31,16 @@ public class RotateTowardsCamera : MonoBehaviour
     [Range(-180f, 180f)] public float MinAngleZ = -45f;
     [Range(-180f, 180f)] public float MaxAngleZ = 45f;
 
+    [SerializeField, HideInInspector] private bool _isSquashed; // a copy of a living picture gets it together with the scale
+
     private void Awake()
     {
         _initialEulerAngles = transform.eulerAngles;
+        if (!_isSquashed && Mathf.Abs(LeanOf(CameraManager.Pitch) - CameraManager.Pitch) < 1f)
+        {
+            _isSquashed = true;
+            transform.localScale = Vector3.Scale(transform.localScale, new Vector3(1f, CameraManager.Squash, 1f));
+        }
         // Whatever turns to the camera is a 2D sprite, it gets the light of sprites.
         foreach (SpriteRenderer sprite in GetComponentsInChildren<SpriteRenderer>(true)) sprite.renderingLayerMask |= WorldLook.SpriteLayer;
         if (!TryGetComponent(out LampShadowCaster _)) gameObject.AddComponent<LampShadowCaster>();
@@ -46,10 +54,7 @@ public class RotateTowardsCamera : MonoBehaviour
             Vector3 forward = mainCamera.transform.forward;
             Vector3 rotation = Quaternion.LookRotation(Reverse ? -forward : forward).eulerAngles;
 
-            if (LimitX)
-                rotation.x = 0f;
-            else if (ClampX)
-                rotation.x = ClampAngleOffset(rotation.x, _initialEulerAngles.x, MinAngleX, MaxAngleX);
+            rotation.x = LeanOf(rotation.x);
 
             if (LimitZ)
                 rotation.z = 0f;
@@ -64,6 +69,8 @@ public class RotateTowardsCamera : MonoBehaviour
             transform.rotation = Quaternion.Euler(rotation);
         }
     }
+
+    private float LeanOf(float pitch) => LimitX ? 0f : ClampX ? ClampAngleOffset(pitch, _initialEulerAngles.x, MinAngleX, MaxAngleX) : pitch;
 
     /// <summary>
     /// Clamps the current angle offset from the initial angle to a signed range.

@@ -1,8 +1,11 @@
+using System;
 using UnityEngine;
 using MoreMountains.TopDownEngine;
 using MoreMountains.Tools;
 using UnityEngine.InputSystem;
 using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using GameModes;
 
 /// <summary>
@@ -10,21 +13,31 @@ using GameModes;
 /// 1. Free Camera - camera follows invisible target object controlled by WASD/Mouse + State Machine for game modes
 /// 2. Character Mode - the same target follows the character controlled by TopDown Engine
 /// Switch modes with F4, turn the view between its four sides with Q and E
+///
+/// The world is a canvas of drawn pixels: it is rendered small, one pixel of the picture for one pixel of a drawing, and the render pipeline
+/// enlarges it by a whole number without smoothing. Zooming changes that number. The interface stays sharp, it is drawn over the finished picture.
 /// </summary>
 [DefaultExecutionOrder(-150)] // before InputManager: it must not read a press that belongs to a window
 public class CameraManager : MMSingleton<CameraManager>
 {
+    /// <summary>All drawings have so many pixels per metre: floor, walls and sprites.</summary>
+    public const int PixelsPerMetre = 32;
+    /// <summary>Angle between the camera direction and the ground, the only one that shortens the floor as much as the walls.</summary>
+    public const float Pitch = 45f;
+    /// <summary>How much it shortens both. The picture is stretched back by it, so what faces the camera has to be so much lower.</summary>
+    public const float Squash = 0.70710678f;
+
     private const int WallLayer = 7;
     private const float PointerRayDistance = 1000f;
+    private const int MostScale = 10; // the render pipeline makes a picture smaller by no more than that
+    private const float ZoomStepTime = 0.08f; // while the camera shows a place
 
     [Header("Camera Mode Settings")] [Tooltip("Camera mode to start with")]
     public CameraMode startMode = CameraMode.FreeCamera;
 
-    [Header("View")] [Tooltip("Angle between the camera direction and the ground")] [Range(20f, 80f)]
-    public float pitch = 45f;
-
+    [Header("View")]
     [Tooltip("Distance to the ground in the middle of the screen. The projection is orthographic, so it does not change the scale, " +
-             "but it must exceed maxOrthographicSize: otherwise the bottom of the screen gets behind the camera")]
+             "but it must exceed half of the farthest view: otherwise the bottom of the screen gets behind the camera")]
     public float distance = 30f;
 
     [Tooltip("Degrees per second while the view turns to another side")]
@@ -36,7 +49,7 @@ public class CameraManager : MMSingleton<CameraManager>
     [Tooltip("Light without shadows that turns with the camera: 2D sprites are lit the same from all four sides")]
     public Light viewLight;
 
-    [Header("Free Camera Settings")] [Tooltip("Movement speed for invisible target (units per second) at the closest zoom, it grows with the visible area")]
+    [Header("Free Camera Settings")] [Tooltip("Movement speed for invisible target (units per second) at the first zoom, it grows with the visible area")]
     public float targetMoveSpeed = 10f;
 
     [Tooltip("Mouse button for dragging (0=Left, 1=Right, 2=Middle)")]
@@ -53,20 +66,9 @@ public class CameraManager : MMSingleton<CameraManager>
     [Header("Zoom Settings")] [Tooltip("Enable zoom with mouse wheel")]
     public bool enableMouseWheelZoom = true;
 
-    [Tooltip("Zoom amount per mouse wheel step")]
-    public float zoomStep = 1f;
-
-    [Tooltip("Minimum orthographic size for 2D/iso camera")]
-    public float minOrthographicSize = 4f;
-
-    [Tooltip("Maximum orthographic size for 2D/iso camera")]
-    public float maxOrthographicSize = 20f;
-
-    [Tooltip("Minimum field of view for perspective camera")]
-    public float minFieldOfView = 20f;
-
-    [Tooltip("Maximum field of view for perspective camera")]
-    public float maxFieldOfView = 80f;
+    [SerializeField, Min(1f), Tooltip("Metres of the floor from the bottom of the screen to its top. A drawn pixel takes a whole number of pixels " +
+             "of the screen, so the view gets as near to it as it can")]
+    private float _nearest = 5.6f, _first = 11.25f, _farthest = 33.75f;
 
     [Header("References")] [Tooltip("Main camera (auto-detected if null)")]
     public Camera mainCamera;
@@ -82,6 +84,12 @@ public class CameraManager : MMSingleton<CameraManager>
     /// <summary>Side the camera looks to: 0 north (+Z), 1 east (+X), 2 south, 3 west.</summary>
     public int ViewSide { get; private set; }
 
+    /// <summary>Pixels of the screen in the side of a drawn pixel. A bigger window shows the same place larger.</summary>
+    public int Scale => ScaleOf(_seen);
+
+    /// <summary>Metres of the floor from the bottom of the screen to its top.</summary>
+    public float Seen => (float)mainCamera.pixelHeight / (Scale * PixelsPerMetre);
+
     /// <summary>Ground point in the middle of the screen, the minimap follows it too.</summary>
     public Transform Target => _invisibleTarget != null ? _invisibleTarget.transform : null;
 
@@ -94,10 +102,15 @@ public class CameraManager : MMSingleton<CameraManager>
     private bool _pressedOverUi; // a mouse button went down over a window and is still held
     private Vector3 _focus;
     private Vector3 _focusVelocity;
+    private Vector3 _pixels; // whole ones from the place they are counted from to the middle of the screen
     private float _yaw;
     private Transform _followedCharacter;
     private Vector3? _shown; // the camera glides there until the player takes it
-    private float? _shownSize; // the same for the zoom
+    private float _seen;
+    private int _shownScale; // the same for the zoom, 0 for none
+    private float _nextZoomTime;
+    private float _wheel; // the part of a step it has turned
+    private float _wholeScale;
 
     // Game mode components
     private ManipulatorMode _manipulatorMode;
@@ -114,10 +127,36 @@ public class CameraManager : MMSingleton<CameraManager>
     protected override void Awake()
     {
         base.Awake();
+        _seen = _first;
         InitializeCamera();
         CreateInvisibleTarget();
         InitializeStateMachine();
         InitializeGameModes();
+    }
+
+    private void OnEnable()
+    {
+        _wholeScale = UniversalRenderPipeline.asset.renderScale;
+        RenderPipelineManager.beginCameraRendering += MakeSmall;
+        RenderPipelineManager.endCameraRendering += MakeWhole;
+    }
+
+    private void OnDisable()
+    {
+        RenderPipelineManager.beginCameraRendering -= MakeSmall;
+        RenderPipelineManager.endCameraRendering -= MakeWhole;
+        UniversalRenderPipeline.asset.renderScale = _wholeScale; // it is an asset, the editor would keep the change
+    }
+
+    /// <summary>Only the picture of the world, the minimap has its own size.</summary>
+    private void MakeSmall(ScriptableRenderContext context, Camera view)
+    {
+        if (view == mainCamera) UniversalRenderPipeline.asset.renderScale = 1f / Scale;
+    }
+
+    private void MakeWhole(ScriptableRenderContext context, Camera view)
+    {
+        if (view == mainCamera) UniversalRenderPipeline.asset.renderScale = _wholeScale;
     }
 
     private void Start()
@@ -176,7 +215,7 @@ public class CameraManager : MMSingleton<CameraManager>
             HandleViewInput();
         }
         HandleZoomInput();
-        if (_shownSize.HasValue) GlideToShownSize(_shownSize.Value);
+        if (_shownScale > 0) GlideToShownScale();
 
         if (CurrentMode == CameraMode.FreeCamera)
         {
@@ -387,7 +426,7 @@ public class CameraManager : MMSingleton<CameraManager>
         {
             _shown = null;
             input.Normalize();
-            float speed = targetMoveSpeed * GameSettings.Current.CameraSpeed * mainCamera.orthographicSize / minOrthographicSize;
+            float speed = targetMoveSpeed * GameSettings.Current.CameraSpeed * Seen / _first;
             MoveTarget(new Vector3(input.x, 0f, input.y) * (speed * Time.unscaledDeltaTime));
         }
 
@@ -414,11 +453,12 @@ public class CameraManager : MMSingleton<CameraManager>
         if (_invisibleTarget.transform.position == place) _shown = null;
     }
 
-    private void GlideToShownSize(float size)
+    private void GlideToShownScale()
     {
-        float speed = Mathf.Max(4f, Mathf.Abs(size - mainCamera.orthographicSize) * 5f);
-        mainCamera.orthographicSize = Mathf.MoveTowards(mainCamera.orthographicSize, size, speed * Time.unscaledDeltaTime);
-        if (mainCamera.orthographicSize == size) _shownSize = null;
+        if (Time.unscaledTime < _nextZoomTime) return;
+        _nextZoomTime = Time.unscaledTime + ZoomStepTime;
+        SetScale(Scale + Math.Sign(_shownScale - Scale));
+        if (Scale == _shownScale) _shownScale = 0;
     }
 
     /// <summary>
@@ -450,9 +490,8 @@ public class CameraManager : MMSingleton<CameraManager>
             else
             {
                 Vector3 delta = currentMousePosition - _lastMousePosition;
-                // The grabbed ground point stays under the cursor. The ground is tilted, so a pixel covers more of it vertically.
-                float unitsPerPixel = 2f * mainCamera.orthographicSize / Screen.height;
-                MoveTarget(new Vector3(-delta.x, 0f, -delta.y / Mathf.Sin(pitch * Mathf.Deg2Rad)) * unitsPerPixel);
+                // The grabbed ground point stays under the cursor.
+                MoveTarget(new Vector3(-delta.x, 0f, -delta.y) / (Scale * PixelsPerMetre));
                 _lastMousePosition = currentMousePosition;
             }
         }
@@ -473,7 +512,7 @@ public class CameraManager : MMSingleton<CameraManager>
     private static bool IsPointerOverUi() => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 
     /// <summary>
-    /// Handle mouse wheel zoom for both orthographic and perspective cameras
+    /// Handle mouse wheel zoom: a turn makes a drawn pixel larger or smaller by one pixel of the screen
     /// </summary>
     private void HandleZoomInput()
     {
@@ -488,24 +527,19 @@ public class CameraManager : MMSingleton<CameraManager>
             return;
         }
 
-        _shownSize = null;
-        float zoomDelta = Mathf.Clamp(scrollDelta, -1f, 1f) * zoomStep * GameSettings.Current.ZoomStep;
-
-        if (mainCamera.orthographic)
-        {
-            mainCamera.orthographicSize = Mathf.Clamp(
-                mainCamera.orthographicSize - zoomDelta,
-                minOrthographicSize,
-                maxOrthographicSize);
-        }
-        else
-        {
-            mainCamera.fieldOfView = Mathf.Clamp(
-                mainCamera.fieldOfView - zoomDelta,
-                minFieldOfView,
-                maxFieldOfView);
-        }
+        _shownScale = 0;
+        float turn = Mathf.Clamp(scrollDelta, -1f, 1f) * GameSettings.Current.ZoomStep;
+        _wheel = turn * _wheel < 0f ? turn : _wheel + turn;
+        int steps = (int)_wheel;
+        _wheel -= steps;
+        SetScale(Scale + steps);
     }
+
+    private void SetScale(int scale) => _seen = (float)mainCamera.pixelHeight / (Allowed(scale) * PixelsPerMetre);
+
+    private int Allowed(int scale) => Mathf.Clamp(scale, ScaleOf(_farthest), ScaleOf(_nearest));
+
+    private int ScaleOf(float metres) => Mathf.Clamp(Mathf.RoundToInt(mainCamera.pixelHeight / (metres * PixelsPerMetre)), 1, MostScale);
 
     // ========== PUBLIC API ==========
 
@@ -520,11 +554,11 @@ public class CameraManager : MMSingleton<CameraManager>
     /// <summary>
     /// Glides to a place on the ground, the player can take the camera back at any moment
     /// </summary>
-    /// <param name="orthographicSize">New zoom, 0 leaves it as it is</param>
-    public void Show(Vector3 place, float orthographicSize = 0f)
+    /// <param name="metres">So much of the floor has to fit from the bottom of the screen to its top, 0 leaves the zoom as it is</param>
+    public void Show(Vector3 place, float metres = 0f)
     {
         _shown = new Vector3(place.x, 0f, place.z);
-        if (orthographicSize > 0f) _shownSize = Mathf.Clamp(orthographicSize, minOrthographicSize, maxOrthographicSize);
+        if (metres > 0f && mainCamera) _shownScale = Allowed((int)(mainCamera.pixelHeight / (metres * PixelsPerMetre) + 0.01f));
     }
 
     /// <summary>
@@ -738,6 +772,22 @@ public class CameraManager : MMSingleton<CameraManager>
         }
     }
 
+    // Units walk in the steps of physics. The camera of the controlled one glides in the same steps: in any other it would shake the unit.
+    private void FixedUpdate()
+    {
+        if (_invisibleTarget == null || CurrentMode != CameraMode.CharacterFollow) return;
+
+        FollowCharacter();
+        Glide(Time.fixedDeltaTime);
+    }
+
+    private void Glide(float seconds)
+    {
+        Vector3 target = _invisibleTarget.transform.position;
+        float smoothTime = smoothFreeCameraMovement ? freeCameraSmoothTime * GameSettings.Current.CameraSmoothness : 0f;
+        _focus = smoothTime > 0.001f ? Vector3.SmoothDamp(_focus, target, ref _focusVelocity, smoothTime, Mathf.Infinity, seconds) : target;
+    }
+
     /// <summary>
     /// LateUpdate places the camera behind the invisible target on the current view side
     /// </summary>
@@ -745,21 +795,35 @@ public class CameraManager : MMSingleton<CameraManager>
     {
         if (_invisibleTarget == null || mainCamera == null) return;
 
-        if (CurrentMode == CameraMode.CharacterFollow) FollowCharacter();
-
-        Vector3 target = _invisibleTarget.transform.position;
-        float smoothTime = smoothFreeCameraMovement ? freeCameraSmoothTime * GameSettings.Current.CameraSmoothness : 0f;
-        _focus = smoothTime > 0.001f
-            ? Vector3.SmoothDamp(_focus, target, ref _focusVelocity, smoothTime, Mathf.Infinity, Time.unscaledDeltaTime)
-            : target;
+        if (CurrentMode == CameraMode.CharacterFollow) FollowCharacter(); // the unit has made its step, pixels are counted from it
+        Glide(IsFreeCameraActive ? Time.unscaledDeltaTime : 0f); // zero: it has glided with the unit, but one without smoothing has to catch up
         _yaw = Mathf.MoveTowardsAngle(_yaw, ViewSide * 90f, turnSpeed * Time.unscaledDeltaTime);
 
-        Quaternion rotation = Quaternion.Euler(pitch, _yaw, 0f);
-        mainCamera.transform.SetPositionAndRotation(_focus - rotation * Vector3.forward * distance, rotation);
+        Quaternion rotation = Quaternion.Euler(Pitch, _yaw, 0f);
+        mainCamera.transform.SetPositionAndRotation(OnPixels(_focus) - rotation * Vector3.forward * distance, rotation);
+        // The pipeline cuts the size of the small picture to whole pixels in the same way.
+        int wide = mainCamera.pixelWidth / Scale, high = mainCamera.pixelHeight / Scale;
+        mainCamera.orthographicSize = high * 0.5f / PixelsPerMetre * Squash;
+        mainCamera.aspect = wide / (high * Squash);
         if (viewLight != null)
         {
             viewLight.transform.rotation = Quaternion.Euler(viewLight.transform.eulerAngles.x, _yaw, 0f);
         }
+    }
+
+    /// <summary>
+    /// The camera moves by whole drawn pixels: between two of them rows of pixels double and vanish. They are counted from the controlled
+    /// unit, which stands still on the screen while the floor goes by.
+    /// </summary>
+    private Vector3 OnPixels(Vector3 focus)
+    {
+        Vector3 from = CurrentMode == CameraMode.CharacterFollow ? _invisibleTarget.transform.position : Vector3.zero;
+        from += new Vector3(0.25f, 0f, 0.25f) / PixelsPerMetre; // keeps the middle of a pixel off the border between two drawn ones
+        Vector3 pixels = (focus - from) * PixelsPerMetre;
+        // More than half a pixel: at the half itself the picture would tremble.
+        if (Mathf.Abs(pixels.x - _pixels.x) > 0.75f) _pixels.x = Mathf.Round(pixels.x);
+        if (Mathf.Abs(pixels.z - _pixels.z) > 0.75f) _pixels.z = Mathf.Round(pixels.z);
+        return from + _pixels / PixelsPerMetre;
     }
 
     private void FollowCharacter()

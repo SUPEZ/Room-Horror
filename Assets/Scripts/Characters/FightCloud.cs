@@ -14,7 +14,7 @@ public sealed class FightCloud : MonoBehaviour
     private const float ScufflePeriod = 0.6f;
     private const float Neighbourhood = 3f;
     private const int MostTogether = 3;
-    private const float FeetDrop = 0.25f; // on the screen the feet of a unit are a little lower than its place on the floor
+    private const float FeetDrop = 5f / CameraManager.PixelsPerMetre * CameraManager.Squash; // on the screen the feet of a unit are a little lower than its place on the floor
 
     private static readonly List<FightCloud> All = new List<FightCloud>();
 

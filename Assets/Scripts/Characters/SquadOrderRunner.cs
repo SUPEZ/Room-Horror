@@ -109,8 +109,6 @@ public class SquadOrderRunner : MonoBehaviour
     private bool _strolls;
     private float _nextStroll;
     private int _strollChanges;
-    private Vector3 _turn;
-    private float _turnEnd;
 
     /// <summary>What the unit is doing now.</summary>
     public Order Current { get; private set; }
@@ -720,12 +718,7 @@ public class SquadOrderRunner : MonoBehaviour
         if (Time.time < _nextStroll) return;
 
         _nextStroll = Time.time + Between(1f, 5f);
-        if (Chance.Next(3) == 0)
-        {
-            _turn = Quaternion.Euler(0f, Between(0f, 360f), 0f) * Vector3.forward;
-            _turnEnd = Time.time + 0.6f;
-        }
-        else if (FindStrollPlace(out Vector3 place))
+        if (FindStrollPlace(out Vector3 place))
         {
             _strolls = true;
             _strollChanges = BaseBuilding.Changes;
@@ -738,7 +731,6 @@ public class SquadOrderRunner : MonoBehaviour
     private void EndStroll()
     {
         _nextStroll = Time.time + Between(1f, 5f);
-        _turnEnd = 0f;
         if (!_strolls) return;
         _strolls = false;
         _movement.ResetContextSpeedMultiplier();
@@ -1055,8 +1047,8 @@ public class SquadOrderRunner : MonoBehaviour
         }
     }
 
-    /// <summary>Where it looks while it stands, zero when it does not matter.</summary>
-    public Vector3 Facing => Opponent ? Vector3.ProjectOnPlane(_opponent.transform.position - transform.position, Vector3.up) : Time.time < _turnEnd ? _turn : Vector3.zero;
+    /// <summary>Where it looks while it fights, zero without an opponent.</summary>
+    public Vector3 Facing => Opponent ? Vector3.ProjectOnPlane(_opponent.transform.position - transform.position, Vector3.up) : Vector3.zero;
 
     private float Girth => _body.radius * transform.localScale.x;
 

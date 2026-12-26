@@ -222,18 +222,20 @@ public class LampShadows : MonoBehaviour
             (Rect shape, int slice) = SilhouetteOf(sprite);
             Matrix4x4 pose = main.transform.localToWorldMatrix;
             float wide = pose.GetColumn(0).magnitude, width = shape.width * wide;
+            bool facesView = Vector3.Dot(((Vector3)pose.GetColumn(2)).normalized, _forward) > 0.99f;
+            float high = pose.GetColumn(1).magnitude / (facesView ? CameraManager.Squash : 1f);
             bool mirrored = main.flipX != Vector3.Dot(pose.GetColumn(0), _right) < 0f;
             _things.Add(new Thing
             {
                 Spot = new Vector2(place.x, place.z),
                 Width = mirrored ? -width : width,
-                Tall = Mathf.Min(shape.height * pose.GetColumn(1).magnitude * LengthPerHeight * _shadowLength, LongestShadow),
+                Tall = Mathf.Min(shape.height * high * LengthPerHeight * _shadowLength, LongestShadow),
                 Thick = Mathf.Min(width * 0.5f * Thickness, ThickestHalf),
                 Middle = shape.center.x * (mirrored ? -wide : wide),
                 Slice = slice
             });
             // Sprites that do not face the camera are lit as a part of the floor.
-            if (Vector3.Dot(((Vector3)pose.GetColumn(2)).normalized, _forward) > 0.99f) AddPicture(caster.Pictures, place, pose.GetColumn(3));
+            if (facesView) AddPicture(caster.Pictures, place, pose.GetColumn(3));
         }
     }
 

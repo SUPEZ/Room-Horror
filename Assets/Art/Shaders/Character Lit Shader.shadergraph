@@ -4030,7 +4030,7 @@
     "m_FunctionName": "SpriteGrid",
     "m_FunctionSource": "",
     "m_FunctionSourceUsePragmas": true,
-    "m_FunctionBody": "// The grid of a see-through sprite moves with it by whole pixels. Fixed to the screen, it ran over the sprite and the edge blinked.\nOut = ScreenPosition;\n#if !defined(SHADERGRAPH_PREVIEW)\nfloat4 origin = ComputeScreenPos(TransformWorldToHClip(UNITY_MATRIX_M._m03_m13_m23), _ProjectionParams.x);\nfloat2 pixel = round(origin.xy / origin.w * _ScreenParams.xy);\nOut.xy += (4 - (pixel - 4 * floor(pixel / 4))) / _ScreenParams.xy; // 4 is the period of the grid, Dither needs positive pixels\n#endif"
+    "m_FunctionBody": "// The grid of a see-through sprite moves with it by whole pixels. Fixed to the screen, it ran over the sprite and the edge blinked.\nOut = ScreenPosition;\n#if !defined(SHADERGRAPH_PREVIEW)\nfloat4 origin = ComputeScreenPos(TransformWorldToHClip(UNITY_MATRIX_M._m03_m13_m23), _ProjectionParams.x);\nfloat2 pixel = round(origin.xy / origin.w * _ScaledScreenParams.xy);\n// 4 is the period of the grid, Dither needs positive pixels. It multiplies by _ScreenParams, but the world is drawn smaller than the screen.\nOut.xy = (Out.xy * _ScaledScreenParams.xy + 4 - (pixel - 4 * floor(pixel / 4))) / _ScreenParams.xy;\n#endif"
 }
 
 {

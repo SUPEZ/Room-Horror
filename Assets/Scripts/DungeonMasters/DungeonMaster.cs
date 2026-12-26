@@ -80,10 +80,11 @@ public class DungeonMaster : MonoBehaviour
     {
         Current = this;
         _builtMachines = new BaseBuilding[_machines.Length];
-        _pictureScale = _picture.localScale;
         // The prefab is composed for the default view: the camera looks to the north.
         _pictureOffset = _picture.position - NearEdge(Vector3.forward);
     }
+
+    private void Start() => _pictureScale = _picture.localScale; // RotateTowardsCamera changes it in its Awake
 
     /// <summary>Puts the machines of the save slot where they stood.</summary>
     public void RestoreMachines()
