@@ -1,6 +1,6 @@
 ---
 name: room-horror-unity
-description: Project-specific Unity workflow for Room Horror. Use when inspecting, debugging, implementing, or validating gameplay, camera modes, squad orders, resource gathering, economy and base building, upgrades, automation and behaviour groups, sound, rounds and PGG generation, fog of war, save slots, the desktop interface, localisation, sprites and light, scenes, prefabs, or Unity asset metadata in C:\UnityProjs\Room-Horror.
+description: Project-specific Unity workflow for Room Horror. Use when inspecting, debugging, implementing, or validating gameplay, camera modes, squad orders, resource gathering, economy and base building, upgrades and souls, automation, rounds without the player and behaviour groups, sound, enemies, round conditions, places of the dungeon, rounds and PGG generation, fog of war, save slots, the desktop interface, localisation, sprites and light, scenes, prefabs, or Unity asset metadata in C:\UnityProjs\Room-Horror.
 ---
 
 # Room Horror Unity
@@ -35,7 +35,7 @@ Find the first step that fails. Do not widen distances, radii or masks without e
 4. The ray hits floor and the destination samples onto the NavMesh with a complete path.
 5. The unit is AI, alive, its `CharacterPathfinder3D` is active.
 6. The pathfinder sets movement while `AIBrain` is suspended; on the way to a resource `CharacterGatherer` does.
-7. It walks somewhere else or turns back: is `SquadOrderRunner.IsAutomatic` set? Then `Automation` leads it, repeat with its switches off; a scientist has no switch, give its group the work «Ждать». In the state `Returning` `RoundManager` sends everybody home.
+7. It walks somewhere else or turns back: is `SquadOrderRunner.IsAutomatic` set? Then `Automation` leads it, repeat with its switches off; a scientist has no switch, give its group the work «Ждать». In the state `Returning` `RoundManager` sends everybody home, and `AutoRounds` closes and starts rounds while its switch is on.
 
 ### An object is black or light does not work on it
 

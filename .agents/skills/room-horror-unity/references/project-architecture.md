@@ -11,12 +11,14 @@ How the systems connect and what must not break. Required behaviour is in `specs
 | State | Owner |
 |---|---|
 | selection | `ManipulatorMode` |
-| round | `RoundManager` |
+| round, its conditions, gifts of the altars | `RoundManager` |
 | resources | `CollectedResourcesManager` |
 | fog | `FogOfWar` |
 | things at the base | `DungeonMaster`, `Decor`, `ScholarTables` |
 | scholarship, learnt upgrades | `Upgrades` |
+| levels bought for souls | `SoulUpgrades` |
 | switches of the automation | `Automation` |
+| rounds without the player | `AutoRounds` |
 | behaviour groups | `TribeBehavior` |
 | parameters | `GameSettings` |
 | everything that sounds | `Sound` |
@@ -34,19 +36,33 @@ Windows only show and ask. They keep no game state.
 
 ## Round loop (`specs/rounds-and-generation.md`)
 
-- `RoundManager`: states `Loading`, `AtBase`, `Building`, `Running`, `Returning`, `Lost`; difficulty formulas, enemies, boss reward, saving. Callers: `RoundWindow` (`StartRound`, `ReturnToBase`, `ContinueRound`), `RoundMessages` (`CloseLostRound`), `Desktop` (`SwitchSlot`, `RestartSlot`). Event: `Changed`.
+- `RoundManager`: states `Loading`, `AtBase`, `Building`, `Running`, `Returning`, `Lost`; difficulty formulas, enemies, boss reward, saving. Callers: `RoundWindow` (`StartRound`, `ReturnToBase`, `ContinueRound`), `AutoRounds` (`StartRound`, `ReturnToBase`), `RoundMessages` (`CloseLostRound`), `Desktop` (`SwitchSlot`, `RestartSlot`). Event: `Changed`.
 - `RoundLayout.Generate`: plain C#, no Unity objects. Same seed, base, exit, length and `RoundPerks` give the same plan. Randomness only from the seed.
 - `StagedDungeonGenerationManager`: `BuildRound` / `RebuildRound` / `RemoveRound` build geometry under `RoundRoot`, one section per frame, then update the NavMesh. It also hangs lamps and closes the exits. The base stays. State is polled by `RoundManager` (`GenerationState`).
-- `RoundManager.BeginRound` order: cover with fog, spawn enemies, `RoundContents.Fill`, `OpenExit`. Each enemy and room reseeds `Random`, so a dead enemy or a taken find does not move the others. Stored data refers to them by index.
-- `RoundContents`: resource nodes and finds, and puts them and the round lamps to sleep in the fog.
-- `RoundFind`: blueprint, map, captive; taken by coming close (`TryTake`), a captive only after its guards are dead, a blueprint also by a click. Static event `Taken` feeds `RoundMessages`.
+- `RoundManager.BeginRound` order: cover with fog, spawn enemies, `RoundContents.Fill`, `OpenExit`. Each enemy, room and dead end reseeds `Random`, so a dead enemy or a taken find does not move the others. Stored data refers to them by index, the dead ends are counted after the rooms.
+- `RoundContents`: resource nodes, finds and the camp in the rooms, caches, altars and shops in the dead ends; puts them and the round lamps to sleep in the fog. It holds the list of enemy kinds too.
+- `RoundFind`: blueprint, map, captive, cache; taken by coming close (`TryTake`), a captive only after its guards are dead, a blueprint also by a click. Static event `Taken` feeds `RoundMessages`.
 - `BaseDoor.Open`: crumbles a copy of the sprite texture (the asset stays whole), then removes the blocker.
+
+## Conditions and places of a round (`specs/round-conditions.md`, `specs/dungeon-places.md`)
+
+- `RoundConditions` and `AltarGifts` are flags in `RoundManager` (`Conditions`, `Gifts`): set by `Prepare` before the round is built, stored with it, gone with its end (`EndConditions`). Everybody else asks `RoundManager.Has(condition)` and `RoundManager.FactorOf(gift)`.
+- Distance, exit and conditions the player has left in `RoundWindow` are `RoundManager.Choice`, kept in the slot. `AutoRounds` starts the next round with them.
+- `RoundPlace` is an altar or a shop. A click from any distance fires the static event `Clicked`, `Desktop` opens `PlaceWindow`. `TryTakeGift` and `TryTrade` take the price and save.
+- `RoundCamp.Current` is null while the fog hides the camp. Like the base it heals and takes cargo, but only in the state `Running`: it does not close a round.
+
+## Enemies (`specs/enemies.md`)
+
+- `EnemyKind` on a prefab says from which distance and how often it comes. The kind is chosen after the place, from the seed of that enemy, and is not stored.
+- `SquadOrderRunner` leads them like tribesmen; damage, `AttackRange` and `Pace` are set in the prefab. A weapon without `DamageOnTouch` (`EnemyGun`, `EnemyBomb`) asks it for the damage and is stopped by walls.
+- `EnemyShield` is the damage processor of `Health`, it takes the first blows whole. `CombatFeedback` is silent about a blow without damage.
+- `BossRage` works once in a fight: at half of the health in long rounds, after the first blow with `AngryBoss`. The runners it calls (`RoundManager.CallHelpers`) are not stored: a loaded boss is whole and calls the next ones.
 
 ## Fog (`specs/fog-and-exploration.md`)
 
 - `FogOfWar` sits on the generator object. `ShowBase` and `CoverRound` are called by `RoundManager`.
-- Opening: `FogOfWar` calls `Look` for every registered tribesman whose cell or sight has changed, `SightOf(role)` steps along linked cells of `RoundLayout`; a map find and the upgrade `OldMap` call it too. Open cells stay open.
-- Hiding: `Hide(thing, cell)` deactivates enemies, lamps, nodes and finds until the cell opens. A sleeping enemy runs no `Update` and `FindObjectsByType` does not see it.
+- Opening: `FogOfWar` calls `Look` for every registered tribesman whose cell or sight has changed, `SightOf(role)` steps along linked cells of `RoundLayout`, one less with the condition `Dark`; a map find and the upgrade `OldMap` call it too. Open cells stay open.
+- Hiding: `Hide(thing, cell)` deactivates enemies, lamps, nodes, finds, places and the camp until the cell opens. A sleeping enemy runs no `Update` and `FindObjectsByType` does not see it.
 - Scouting: `TryGetFrontier` / `ForgetGoal`, used by `SquadOrderRunner`. `OpenWalls` gives `Automation` the walls a scientist can look at.
 - The picture is one cloud triangle with `Assets/Art/Shaders/FogOfWar.shader`; it needs the camera depth texture.
 
@@ -57,45 +73,49 @@ Windows only show and ask. They keep no game state.
 - `CharacterGatherer`: one gather cycle with a reserved `ResourceNode` slot, it walks there by its own path, without the pathfinder; unloads by itself near the dungeon master. `SquadOrderRunner` assigns it through `CharacterTaskManager.TryAssignGatherTask` (events `GatherTaskStarted` and others).
 - `SquadOrderRunner` and `CharacterGatherer` both walk from corner to corner with `SquadOrderRunner.HasPassed`: on slow frames a unit steps over a corner and would circle around it.
 - A scientist has two orders of its own, only `Automation` gives them: `Work` at a side of a table (`Table`, `Side`) and `Inspect` at a wall. At its place (`IsInPlace`) it stops at once: sliding on, it would take itself for pushed away and walk to and fro.
-- Healing: `RoundManager` heals everybody at the base once a second, `TribeMedic` those near it on top of that. A fighter is `MustHeal` from a third of its health until it is whole.
+- A medic has the order `Heal`: it goes to a wounded one (`Patient`) and stays near it until it is whole. A scout the automation has sent to a find walks with `Move`, `Find` says to which one.
+- Healing: `RoundManager` heals everybody at the base and at an open camp once a second, `TribeMedic` those near it on top of that. A fighter is `MustHeal` from a third of its health until it is whole.
 - `CharacterTaskManager.RegisteredCharacters` is the list of the tribe. Role rules: `CharacterRoleProfile.CanAcceptTask`.
 - `UnitMenu` keeps no state: orders (`TryAttackNearest`, `TryExplore`, `TryGoToFind`, `TryProspect`), direct control, rename, recycle, properties; for things at the base move, upgrade, remove.
-- `CharacterSpawner`: creates units, adds missing components, `ApplyStats` from role, upgrades and machines.
+- `CharacterSpawner`: creates units, adds missing components, `ApplyStats` from role, upgrades, machines, souls and gifts. After a change of any of them call it for the whole tribe.
 
 ## Economy and building (`specs/economy-and-building.md`)
 
 - `CollectedResourcesManager`: amounts, event `ResourceAmountChanged`. `Price` pays all resources or nothing (`TryPay`).
-- Souls (`ResourceType.Souls`) come only from `RoundManager.CountKill`, one for a dead enemy. `Price` does not know them: nothing is bought for them yet.
+- Souls (`ResourceType.Souls`) come from dead enemies (`RoundManager.CountKill`, conditions add some to the boss) and from shops. `Price` does not know them: `SoulUpgrades` and `RoundPlace` take them with `TrySpendResource`.
+- `SoulUpgrades` (static, `specs/souls.md`): levels without a limit, `TryBuy`. `FactorOf` multiplies what machines and the tree give. The tab «Души» of `DungeonMasterWindow` shows them.
 - `DungeonMaster`: `Feed`, machines (`TryBuildMachine`, `TryUpgradeMachine`, `Learn`), tribesmen (`TryMakeTribesman`, `TryRecycle`). Static event `Clicked` opens its window. No event tells about changes, `DungeonMasterWindow` calls it and asks again four times a second.
 - `Decor` (same object): price list, standing things, `TryBuild`, `Remove`, stores cells as `DecorType` names.
 - `ScholarTables` (same object): any number of tables, four in a square become one big table with a place at every side. `FreePlaces` says where a scientist can stand now. `DungeonMaster` keeps only the blueprint and the price (`MachineType.ScholarTable`), there are no levels.
 - `BaseGrid`: 1 m cells, `Check` says why a place is not free. `BaseBuilding`: anything on the grid, list `All`, pushes units out after `MoveTo`.
+- Neighbours (`specs/machine-neighbours.md`): `BaseBuilding.Neighbours` finds machines of other kinds that touch a place, `DungeonMaster.BonusOf` has their share in it already. When a machine or a table is placed or moved, call `DungeonMaster.ApplyMachines`: it changes the tribe and saves. `NeighbourTapes` only draws the tape.
 - `BuilderMode`: ghost and grid for a `Plan`; payment happens in `Plan.Build` on the click, so cancelling costs nothing. Both bring `Manipulator` back; there is no event, ask `enabled`.
-- Append only, their numbers are stored: `MachineType`, `ResourceType`, `CharacterRoleType`, `CorridorSide`, `TribeWork` and the bits of `RoundPerks` in the save file, `DecorType` in `CardboardFactory.prefab`, `UpgradeType` in `CardboardUpgrades.asset`, `SoundId` in `SoundTable.asset`.
+- Append only, their numbers are stored: `MachineType`, `ResourceType`, `CharacterRoleType`, `CorridorSide`, `TribeWork`, `SoulUpgradeType` and the bits of `RoundPerks`, `RoundConditions` and `AltarGifts` in the save file, `DecorType` in `CardboardFactory.prefab`, `UpgradeType` in `CardboardUpgrades.asset`, `SoundId` in `SoundTable.asset`.
 
 ## Upgrades (`specs/upgrades.md`)
 
 - `Upgrades` (on the dungeon master): scholarship, points, learnt nodes. The system that uses a node asks `Upgrades.Has(type)` or `Upgrades.Of(type)` (its number, 0 when not learnt); event `Changed`. Numbers live in `Assets/ScriptableObjects/CardboardUpgrades.asset`, not in code.
 - Nodes of the dungeon branch act through `RoundPerks`: fixed when a round starts and stored with it, so a node learnt later or a loaded slot does not change a running round. During a round ask its perks, not `Upgrades`.
-- Only scientists at work give scholarship: those in place at a table with time, at the base too, those who explore (`Inspect`) for what the tribe finds. `RoundManager` and `RoundFind` report rooms, finds and the boss with `StudyRooms`, `StudyFind`, `StudyBoss`.
+- Only scientists at work give scholarship: those in place at a table with time, at the base too, those who explore (`Inspect`) for what the tribe finds. `RoundManager` and `RoundFind` report rooms, finds and the boss with `StudyRooms`, `StudyFind`, `StudyBoss`. What the tables have given while the slot was closed (`SaveSlot.ClosedFor`) comes without a sound at the end of `RestoreTribe`, with `StudyWhileClosed`.
 - `UpgradesWindow` only shows the tree and calls `TryLearn`.
 
 ## Automation and behaviour groups (`specs/automation.md`, `specs/behavior.md`)
 
-- `Automation` (on the dungeon master): the switches live in the slot, `IsOn` is false while the node is not learnt. `AutomationWindow` calls `Set`, `Upgrades.TryLearn` calls `SwitchOnLearnt`.
+- `Automation` (on the dungeon master): the switches live in the slot, `IsOn` is false while the node is not learnt. `AutomationWindow` calls `Set`, `Upgrades.TryLearn` calls `SwitchOnLearnt`: every switch but `AutoRound` turns on with its node.
 - `TribeBehavior` (static): groups inside the roles, each with its work (`TribeWork`) and the checkbox «Убегать из боя» (`Flees`). The first group of a role is always there, new tribesmen come to it. The tab «Поведение» of `DungeonMasterWindow` changes them, `Automation.Restart` makes the units follow at once.
 - `Think` gives orders once a second, only in the state `Running`; on the way home `RoundManager.CallHome` does it. It takes free units and those it leads itself, never a unit with an order of the player or under direct control.
 - Two things need no switch: a scientist with the work `AtTable` goes to a free place at a table whenever there is one, without a round too, and a wounded fighter whose group runs away goes home until it is whole.
-- It has no movement of its own: orders go through `SquadOrderRunner` and get the mark `IsAutomatic`, any other order removes it. The runner asks back between two thoughts: `SendHome` (nothing left to explore), `TryRetreat` (a unit whose group runs away has seen an enemy), `Avoids` and `TryTurnBack` (the enemy, or the one that closes the way to it, stands at the boss its group must not fight; near is measured along the way, `WayTo`).
+- It has no movement of its own: orders go through `SquadOrderRunner` and get the mark `IsAutomatic`, any other order removes it. The runner asks back between two thoughts: `SendHome` (nothing left to explore, to take or to heal), `TryRetreat` (a unit whose group runs away has seen an enemy), `Avoids` and `TryTurnBack` (the enemy, or the one that closes the way to it, stands at the boss its group must not fight; near is measured along the way, `WayTo`).
+- `AutoRounds` (same object, `specs/auto-rounds.md`) gives no orders to units: it calls the tribe home when `Automation.IsTribeIdle`, starts the next round and switches itself off when the tribe or the income is gone. `AutomationWindow` and `RoundWindow` show its `SecondsLeft`, `Obstacle` and `Since`.
 - A hidden scout (`SquadOrderRunner.IsHidden`) is neither noticed nor fights, and it walks through enemies: an ambush closes the whole corridor. `CombatFeedback` makes it see-through, the grid of holes in the shader walks with the sprite (`SpriteGrid`).
 
 ## Save slots (`specs/saves.md`)
 
 - `SaveSlot`: three slots, one JSON file each in `Application.persistentDataPath`. Fields are only added; an empty value means the old behaviour, a work its role does not have is read as the first choice. `SaveSlot.StoredRound` keeps only what the tribe has changed, the rest repeats from the seed.
-- Written by `RoundManager.SaveProgress`: every 20 s, at the base too, on quit, a lost tribesman, the dead boss, find, purchase, learnt upgrade, switch of the automation, change of a group, move, rename, round start and close, slot switch. Frequent events (feeding, an ordinary kill) call `SaveSoon`: one save within a second. Callers write their own fields first (`Machines`, `Decor`, `Tables`, `Blueprints`, `Groups`).
+- Written by `RoundManager.SaveProgress`: every 20 s, at the base too, on quit, a lost tribesman, the dead boss, find, gift, deal, purchase, learnt upgrade, soul level, switch of the automation, change of a group, move, rename, round start and close, slot switch. Frequent events (feeding, an ordinary kill) call `SaveSoon`: one save within a second. Callers write their own fields first (`Machines`, `Decor`, `Tables`, `Blueprints`, `Groups`).
 - The file is written in the background: `SaveSlot.Flush()` before reading or replacing it.
 - Restore order: **base** (resources, `RestoreMachines`, `ScholarTables.Restore`, `Decor.Restore`) → **round** (`RebuildRound`, then `BeginRound` with the stored data) → **tribe** (`RestoreTribe`). Nothing is saved before the tribe is back, so a half-loaded scene cannot overwrite the slot.
-- A round whose plan print differs or that fails to build is dropped with a warning; the tribe stays at the base. The print knows the plan and `EnemiesPerRoom` only: another count or order of enemies in `BeginRound` or of nodes in `RoundContents.Fill` silently gives `Killed` and `Left` of stored rounds to others.
+- A round whose plan print differs or that fails to build is dropped with a warning; the tribe stays at the base. The print knows the plan and `EnemiesPerRoom` only: another count or order of enemies in `BeginRound` or of nodes in `RoundContents.Fill` silently gives `Killed` and `Left` of stored rounds to others. Kinds of enemies, gifts and deals repeat from the seed too: a change of their lists changes them in the rounds of old slots.
 
 ## Interface (`specs/desktop-ui.md`)
 
