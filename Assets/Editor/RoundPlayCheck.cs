@@ -243,6 +243,7 @@ public static class RoundPlayCheck
     {
         var rounds = RoundManager.Instance;
         yield return Built(RoundManager.RoundState.AtBase, "the last round was not closed");
+        yield return ReadyForRound();
 
         // The player's way: the slider, the exit and the button of the round window.
         var window = Object.FindFirstObjectByType<RoundWindow>();
@@ -865,6 +866,7 @@ public static class RoundPlayCheck
 
         for (int i = 0; i < 5; i++) CharacterSpawner.Instance.SpawnCharacter(CharacterRoleType.Scientist);
         RequireStudies(7, 0);
+        yield return ReadyForRound();
         var window = Object.FindFirstObjectByType<RoundWindow>();
         window.GetComponentInChildren<Slider>().value = RoundLayout.MinLength;
         string reward = Loc.F("За босса: {0}, душ: {1}", new Price(160), 1);

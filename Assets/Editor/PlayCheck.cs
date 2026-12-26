@@ -90,6 +90,10 @@ public static class PlayCheck
         }
     }
 
+    /// <summary>The round window looks at the state four times a second of real time: right after a round it still shows its other half.</summary>
+    public static IEnumerator ReadyForRound() =>
+        Until(() => Object.FindFirstObjectByType<RoundWindow>().GetComponentInChildren<UnityEngine.UI.Slider>(), 10f, "the round window does not offer the next round");
+
     public static IEnumerator Wait(float gameSeconds)
     {
         float end = Time.time + gameSeconds;

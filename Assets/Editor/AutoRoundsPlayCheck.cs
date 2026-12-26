@@ -243,6 +243,7 @@ public static class AutoRoundsPlayCheck
             }
         }
 
+        yield return ReadyForRound();
         RoundWindow window = Object.FindFirstObjectByType<RoundWindow>();
         Toggle[] toggles = window.GetComponentsInChildren<Toggle>(); // four exits, then the conditions
         yield return Late();
